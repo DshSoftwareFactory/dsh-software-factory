@@ -176,18 +176,30 @@ else
     try { list = JSON.parse(fs.readFileSync(listPath, "utf8")); manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) } catch { process.exit(0) }
     const have = manifest.dependencies || {}
     const enabled = new Set((list.dshPlugins && list.dshPlugins.enabled) || [])
+    const add = (name, version) => "dsh plugin --profile web add " + (version.startsWith("github:") ? version : name + "@" + version)
+    const remove = (name) => "dsh plugin --profile web remove " + name
     if (have["@louisremi/dsh-docker-adapter"]) {
-      console.error("augmented: @louisremi/dsh-docker-adapter is superseded by @louisremi/dsh-always-on and conflicts with it; run: dsh plugin --profile web remove @louisremi/dsh-docker-adapter")
+      console.error("augmented: @louisremi/dsh-docker-adapter is superseded by dsh-always-on and conflicts with it; run: " + remove("@louisremi/dsh-docker-adapter"))
     }
     // Older images seeded dsh-always-on into the profile. The image now runs
     // the copy upstream bundles (its patch is in the CMD), so a profile copy
     // loads the plugin a second time and keeps upstream from linking its own.
-    if (have["@louisremi/dsh-always-on"]) {
-      console.error("augmented: this image runs the @louisremi/dsh-always-on bundled by upstream (on by default, DSH_ALWAYS_ON=1); your web profile still has its own copy (" + have["@louisremi/dsh-always-on"] + "), which loads it twice; to remove it: dsh plugin --profile web remove @louisremi/dsh-always-on")
+    for (const name of ["@louisremi/dsh-always-on", "@dsh-software-factory/dsh-always-on"]) {
+      if (have[name]) {
+        console.error("augmented: this image runs the dsh-always-on bundled by upstream (on by default, DSH_ALWAYS_ON=1); your web profile still has its own copy (" + name + "@" + have[name] + "), which loads it twice; to remove it: " + remove(name))
+      }
     }
+    // Plugins that moved from @louisremi to @dsh-software-factory: the old
+    // package must go first, or both insert the same row and load twice.
+    const oldName = (name) => name.replace(/^@dsh-software-factory[/]/, "@louisremi/")
     for (const [name, version] of Object.entries(list.dependencies || {})) {
+      const old = oldName(name)
+      if (old !== name && have[old]) {
+        console.error("augmented: " + old + " is now " + name + " and gets no more updates; your web profile " + (have[name] ? "has both, which loads it twice; to remove the old one: " + remove(old) : "still has the old one (" + have[old] + "); to replace it: " + remove(old) + " && " + add(name, version)))
+        continue
+      }
       if (have[name]) continue
-      console.error("augmented: this image bundles " + name + "@" + version + " (" + (enabled.has(name) ? "enabled" : "disabled") + " by default) but your existing web profile does not have it; to add it: dsh plugin --profile web add " + (version.startsWith("github:") ? version : name + "@" + version))
+      console.error("augmented: this image bundles " + name + "@" + version + " (" + (enabled.has(name) ? "enabled" : "disabled") + " by default) but your existing web profile does not have it; to add it: " + add(name, version))
     }
   ' "${plugins}" "${profile}/package.json" || true
 fi
