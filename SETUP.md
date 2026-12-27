@@ -13,9 +13,9 @@ Day-to-day use is in [README.md](README.md) and [docs/install.md](docs/install.m
    - The image package must exist and be public before the first release:
      [scripts/registry.sh](scripts/registry.sh) reads it anonymously and refuses
      to guess a tag otherwise. Push any image to it from a workflow of this
-     repository, then package settings → *Change visibility* → *Public* (new
-     packages are private, and there is no API for this). Do the same for the
-     cache package after the first build on `main`, so that fork PRs can read it.
+     repository. Packages pushed by this public repository's workflows came out
+     public; if one is private, use its package settings → *Change visibility*.
+     The cache package must be public too, so that fork PRs can read it.
    - Secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a read-only access
      token) only avoid Docker Hub's rate limits when CI pulls the upstream image
      and Renovate looks up its tags.

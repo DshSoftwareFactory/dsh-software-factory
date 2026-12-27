@@ -659,8 +659,8 @@ while read -r name; do
   if plugin_enabled "${name}"; then [[ "${selected}" == true ]] || fail "${name} should be enabled in the seed profile"
   else [[ "${selected}" == false ]] || fail "${name} should be disabled in the seed profile"; fi
 done < <(plugin_names)
-[[ "$(jq '.dependencies["@louisremi/dsh-always-on"] // empty' <<<"${seed_manifest}")" == "" ]] \
-  || fail "seed profile has its own @louisremi/dsh-always-on (the image must run upstream's bundled copy only)"
+[[ "$(jq -r '.dependencies | keys[] | select(endswith("/dsh-always-on"))' <<<"${seed_manifest}")" == "" ]] \
+  || fail "seed profile has its own dsh-always-on (the image must run upstream's bundled copy only)"
 superagent_dir="$(arg SUPERAGENT_PLUGIN_DIR)"; superagent_defaults_dir="$(arg SUPERAGENT_DEFAULTS_DIR)"
 superagent_selected="$(jq '.dsh.profile.bundles | index("dsh-superagent") != null' <<<"${seed_manifest}")"
 if [[ "${variant}" == superagent ]]; then
@@ -1536,8 +1536,11 @@ pass "DEEPSEEK_API_KEY_FILE and DSH_SECRET_<NAME>_FILE: exported to dsh without 
 always_on_dir=/opt/deepseek-harness/plugins/dsh-always-on
 [[ "$(docker image inspect --format '{{ json .Config.Env }}' "${image}" | jq -r '.[] | select(startswith("DSH_ALWAYS_ON="))')" == DSH_ALWAYS_ON=1 ]] \
   || fail "image ENV does not set DSH_ALWAYS_ON=1 (upstream's default is 0: the plugin would be off)"
-in_container "${main}" "test \"\$(readlink -f \"\$DSH_HOME/profiles/web/node_modules/@louisremi/dsh-always-on\")\" = ${always_on_dir}" \
-  || fail "the web profile's @louisremi/dsh-always-on does not resolve to upstream's bundled copy ${always_on_dir}"
+# Its npm scope is the one upstream pinned: @louisremi up to 0.9.0, then @dsh-software-factory.
+always_on_name="$(docker run --rm --entrypoint node "${image}" -p "require('${always_on_dir}/package.json').name")"
+[[ "${always_on_name}" == @*/dsh-always-on ]] || fail "unexpected package name of upstream's dsh-always-on: '${always_on_name}'"
+in_container "${main}" "test \"\$(readlink -f \"\$DSH_HOME/profiles/web/node_modules/${always_on_name}\")\" = ${always_on_dir}" \
+  || fail "the web profile's ${always_on_name} does not resolve to upstream's bundled copy ${always_on_dir}"
 ! logged "${main}" -q 'dsh-always-on file plugin path already exists' \
   || fail "upstream's entrypoint found a dsh-always-on already in the seeded profile"
 # Runtime proof that dsh-always-on loaded: its route answers 400 (missing
@@ -1930,9 +1933,9 @@ in_container "${relocated}" 'cd "$DSH_HOME/profiles/web" && dsh plugin --profile
 # A later add (what the Plugins page does) of a package already in the seeded
 # store: pnpm re-resolves the whole profile, links included. Prefer-offline:
 # the image has the tarball in its store but no registry metadata cache.
-in_container "${relocated}" 'cd "$DSH_HOME/profiles/web" && dsh plugin --profile web add --prefer-offline --ignore-scripts @louisremi/dsh-oidc-login@'"$(plugin_version @louisremi/dsh-oidc-login)" >/dev/null 2>&1 \
+in_container "${relocated}" 'cd "$DSH_HOME/profiles/web" && dsh plugin --profile web add --prefer-offline --ignore-scripts @dsh-software-factory/dsh-oidc-login@'"$(plugin_version @dsh-software-factory/dsh-oidc-login)" >/dev/null 2>&1 \
   || fail "dsh plugin add fails on a relocated DSH_HOME"
-in_container "${relocated}" 'cd "$DSH_HOME/profiles/web" && dsh plugin --profile web add --prefer-offline --ignore-scripts @louisremi/dsh-github-login@'"$(plugin_version @louisremi/dsh-github-login)" >/dev/null 2>&1 \
+in_container "${relocated}" 'cd "$DSH_HOME/profiles/web" && dsh plugin --profile web add --prefer-offline --ignore-scripts @dsh-software-factory/dsh-github-login@'"$(plugin_version @dsh-software-factory/dsh-github-login)" >/dev/null 2>&1 \
   || fail "dsh plugin add of dsh-github-login fails on a relocated DSH_HOME"
 if [[ "${variant}" == superagent ]]; then
   in_container "${relocated}" "test \"\$(readlink -f \"\$DSH_HOME/profiles/web/node_modules/dsh-superagent\")\" = '${superagent_dir}'" \
@@ -1962,7 +1965,7 @@ oldvol="dsh-augmented-smoke-old-${suffix}"; volumes+=("${oldvol}")
 docker volume create "${oldvol}" >/dev/null
 docker run --rm --volume "${oldvol}:/home/node/.dsh" --entrypoint sh "${image}" -ec '
   mkdir -p /home/node/.dsh/profiles/web
-  printf "%s\n" "{\"name\":\"dsh-profile-web\",\"private\":true,\"dependencies\":{\"@louisremi/dsh-always-on\":\"0.7.0\"},\"dsh\":{\"profile\":{\"bundles\":[\"@deepseek-ai/dsh-base\",\"@deepseek-ai/dsh-web-app\"]}}}" \
+  printf "%s\n" "{\"name\":\"dsh-profile-web\",\"private\":true,\"dependencies\":{\"@louisremi/dsh-always-on\":\"0.7.0\",\"@louisremi/dsh-github-login\":\"0.1.1\"},\"dsh\":{\"profile\":{\"bundles\":[\"@deepseek-ai/dsh-base\",\"@deepseek-ai/dsh-web-app\"]}}}" \
     > /home/node/.dsh/profiles/web/package.json
   printf "[]\n" > /home/node/.dsh/profiles/web/cordis.patch.yml'
 old="dsh-augmented-smoke-oldprofile-${suffix}"
@@ -1985,13 +1988,15 @@ if [[ "${variant}" == superagent ]]; then
 else
   port="$(start "${old}" --volume "${oldvol}:/home/node/.dsh" --env DSH_DESKTOP_ENABLED=0)"
   wait_ready "${old}" "${port}"
-  logged "${old}" -q 'augmented: this image bundles @louisremi/dsh-github-login' || fail "no hint for an existing profile without dsh-github-login"
-  logged "${old}" -q 'augmented: this image bundles @louisremi/dsh-oidc-login' || fail "no hint for an existing profile without the plugins"
-  logged "${old}" -q 'augmented: this image runs the @louisremi/dsh-always-on bundled by upstream' \
+  logged "${old}" -qF "to replace it: dsh plugin --profile web remove @louisremi/dsh-github-login && dsh plugin --profile web add @dsh-software-factory/dsh-github-login@$(plugin_version @dsh-software-factory/dsh-github-login)" \
+    || fail "no replace hint for an existing profile that has the sign-in plugin under its old name"
+  ! logged "${old}" -q 'augmented: this image bundles @dsh-software-factory/dsh-github-login' || fail "suggested adding dsh-github-login next to its old package"
+  logged "${old}" -q 'augmented: this image bundles @dsh-software-factory/dsh-oidc-login' || fail "no hint for an existing profile without the plugins"
+  logged "${old}" -q 'augmented: this image runs the dsh-always-on bundled by upstream' \
     || fail "no hint for an existing profile that still has its own dsh-always-on (seeded by an older image)"
   ! logged "${old}" -q 'augmented: seeded' || fail "entrypoint overwrote an existing profile"
-  in_container "${old}" '! grep -q dsh-oidc-login "$DSH_HOME/profiles/web/package.json" && ! grep -q dsh-github-login "$DSH_HOME/profiles/web/package.json" && grep -q "\"@louisremi/dsh-always-on\":\"0.7.0\"" "$DSH_HOME/profiles/web/package.json" && ! test -e "$DSH_HOME/pnpm-store"' || fail "existing profile was modified"
-  pass "existing profile left untouched, missing plugins and its stale dsh-always-on reported"
+  in_container "${old}" '! grep -q dsh-oidc-login "$DSH_HOME/profiles/web/package.json" && grep -q "\"@louisremi/dsh-github-login\":\"0.1.1\"" "$DSH_HOME/profiles/web/package.json" && ! grep -q dsh-software-factory "$DSH_HOME/profiles/web/package.json" && grep -q "\"@louisremi/dsh-always-on\":\"0.7.0\"" "$DSH_HOME/profiles/web/package.json" && ! test -e "$DSH_HOME/pnpm-store"' || fail "existing profile was modified"
+  pass "existing profile left untouched, missing plugins, a renamed plugin and its stale dsh-always-on reported"
 fi
 
 echo "smoke test passed for ${image} (${variant})"

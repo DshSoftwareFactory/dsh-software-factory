@@ -200,8 +200,8 @@ Without Docker, `npm pack` the candidates (`dsh-host-authentication-token`,
   sed *and* the guard to the new literal so the result is Lax. Keep the "fail
   if Strict remains" assertion.
 - **Upstream now ships Lax:** the step passes on its own. Nothing to do.
-- If the move also changed the API `@louisremi/dsh-github-login` or
-  `@louisremi/dsh-oidc-login` calls, the configured auth blocks of `smoke.sh`
+- If the move also changed the API `@dsh-software-factory/dsh-github-login` or
+  `@dsh-software-factory/dsh-oidc-login` calls, the configured auth blocks of `smoke.sh`
   fail, or the logs show `github-login:` / `oidc-login:` errors or
   `did not activate`. Both plugins register `/auth/*` routes and an
   `AuthenticationProvider` through `connection.authentication` without

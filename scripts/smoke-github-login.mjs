@@ -1,5 +1,5 @@
 // In-container check of a real "Login with GitHub" sign-in through the seeded
-// @louisremi/dsh-github-login, run by scripts/smoke.sh through
+// @dsh-software-factory/dsh-github-login, run by scripts/smoke.sh through
 // `docker exec -i ... node`:
 //
 //   node --input-type=module - < scripts/smoke-github-login.mjs

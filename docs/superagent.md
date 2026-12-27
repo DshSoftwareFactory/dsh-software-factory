@@ -430,7 +430,7 @@ zero-permission GitHub App:
   allowed).
 
 If you prefer a self-hosted OIDC provider instead of GitHub,
-`@louisremi/dsh-oidc-login` ([docs/pocket-id.md](pocket-id.md)) works as an
+`@dsh-software-factory/dsh-oidc-login` ([docs/pocket-id.md](pocket-id.md)) works as an
 alternative and its session is also accepted as an owner by the panel API.
 
 ## Prompt-injection threat model and hardening

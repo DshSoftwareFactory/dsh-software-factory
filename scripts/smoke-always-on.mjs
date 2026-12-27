@@ -1,11 +1,11 @@
-// In-container check that the BUNDLED @louisremi/dsh-always-on, running on the
+// In-container check that the BUNDLED dsh-always-on, running on the
 // image's OWN Harness filesystem stack and tools, does what it promises and
 // refuses what the session's sandbox mode forbids. Run by scripts/smoke.sh
 // through `docker exec -i ... node`:
 //
 //   node --input-type=module - < scripts/smoke-always-on.mjs
 //
-// It imports the plugin's route handlers from the seeded web profile and the
+// It imports the plugin's route handlers from $ALWAYS_ON_DIR and the
 // Harness's dsh-fs-sandbox / dsh-api-workspace-files from the dsh install,
 // wires them as the Harness does, and works over a scratch directory in
 // $DSH_HOME (or $SMOKE_DIR; never /tmp: workspace-write deliberately grants
@@ -34,7 +34,7 @@ import { pathToFileURL } from 'node:url';
 
 const home = process.env.DSH_HOME ?? '/home/node/.dsh';
 const dshModules = process.env.DSH_MODULES ?? '/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai';
-const plugin = realpathSync(process.env.ALWAYS_ON_DIR ?? join(home, 'profiles/web/node_modules/@louisremi/dsh-always-on'));
+const plugin = realpathSync(process.env.ALWAYS_ON_DIR ?? '/opt/deepseek-harness/plugins/dsh-always-on');
 const load = (path) => import(pathToFileURL(path).href);
 /** A dist module of the plugin, or {} when this version does not ship it. */
 const loadPlugin = async (name) => (existsSync(join(plugin, 'dist', name)) ? load(join(plugin, 'dist', name)) : {});
@@ -75,6 +75,9 @@ try {
     };
     const ctx = new Context();
     ctx.provide('sandboxPolicy', policy);
+    // seq 0: no events yet, so dsh knows the session runs on this host.
+    const sessions = { get: (id) => (id === 's' ? { id, seq: 0 } : undefined) };
+    ctx.provide('sessions', sessions);
     const fs = new SandboxedFileSystem(ctx, { cwd: workspace, diffBasisMaxBytes: 1 << 20 });
     const workspaceFiles = new WorkspaceFiles(ctx, {
       maxBytes: 2 << 20,
@@ -88,7 +91,7 @@ try {
       fs,
       sandboxPolicy: policy,
       workspaceFiles,
-      sessions: { get: (id) => (id === 's' ? { id } : undefined) },
+      sessions,
       get: () => undefined,
       // What the download routes read besides fs (unused by the checks here).
       sessionQuery: { readEvent: async () => Promise.reject(new Error('unused')) },
@@ -117,8 +120,14 @@ try {
   // --- save.file (every version) ---------------------------------------------
   const file = join(workspace, 'a.txt');
   writeFileSync(file, 'one\r\n');
-  const versionOf = async (path) =>
-    (await host('workspace-write').workspaceFiles.stat({ sessionId: 's', workspaceRoot: workspace }, path, AbortSignal.timeout(5000))).version;
+  const versionOf = async (path) => {
+    const { workspaceFiles } = host('workspace-write');
+    const signal = AbortSignal.timeout(5000);
+    const scope = await workspaceFiles.scopeOf('s', signal);
+    // dsh >= 0.4.0-alpha.2 lists `roots` and takes { path }, absolute.
+    const location = 'roots' in scope ? { path: join(workspace, path) } : path;
+    return (await workspaceFiles.stat(scope, location, signal)).version;
+  };
 
   await check('workspace-write saves inside the workspace (version-checked, atomic)', async () => {
     assert.equal(await save('workspace-write', { path: 'a.txt', content: 'two\r\n', expectedVersion: await versionOf('a.txt') }), 200);

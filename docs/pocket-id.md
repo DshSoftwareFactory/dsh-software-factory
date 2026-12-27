@@ -152,5 +152,5 @@ Each of these cost us a debugging session:
 - The noVNC port 6080 has no authentication of its own: never publish it.
 - An existing `web` profile (created by an earlier image) does not get the
   plugin automatically; the container logs print the
-  `dsh plugin --profile web add @louisremi/dsh-oidc-login@<version>` command
+  `dsh plugin --profile web add @dsh-software-factory/dsh-oidc-login@<version>` command
   (see [Updating](install.md#updating)).

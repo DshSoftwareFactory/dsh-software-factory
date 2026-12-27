@@ -352,11 +352,16 @@ it.
 named volume or bind mount) **without** a `web` profile gets a copy of the
 image's profile and pnpm store. An **existing** profile is never modified, so a
 newer image does not add a newly bundled plugin to it. Instead the logs print
-the command for every bundled plugin it lacks, and for a plugin to remove:
+the command for every bundled plugin it lacks, and for a plugin to replace or
+remove, then restart the container:
 
 ```bash
-docker compose exec deepseek-harness dsh plugin --profile web add @louisremi/dsh-github-login@<version>
-docker compose exec deepseek-harness dsh plugin --profile web add @louisremi/dsh-oidc-login@<version>
+docker compose exec deepseek-harness dsh plugin --profile web add @dsh-software-factory/dsh-github-login@<version>
+docker compose exec deepseek-harness dsh plugin --profile web add @dsh-software-factory/dsh-oidc-login@<version>
+# renamed (@louisremi/... gets no more updates): replace, never add next to the
+# old one, or the plugin loads twice; your settings stay. Same for dsh-oidc-login
+docker compose exec deepseek-harness dsh plugin --profile web remove @louisremi/dsh-github-login
+docker compose exec deepseek-harness dsh plugin --profile web add @dsh-software-factory/dsh-github-login@<version>
 # seeded by images before 0.2.3-alpha.3-r2: upstream's copy now runs, a profile
 # copy would load the plugin twice
 docker compose exec deepseek-harness dsh plugin --profile web remove @louisremi/dsh-always-on

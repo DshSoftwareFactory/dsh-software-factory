@@ -427,7 +427,7 @@ for name in enabled:
 if not enabled:
     errors.append("at least one plugin must be enabled by default")
 if "@louisremi/dsh-docker-adapter" in deps:
-    errors.append("@louisremi/dsh-docker-adapter is superseded by (and conflicts with) @louisremi/dsh-always-on")
+    errors.append("@louisremi/dsh-docker-adapter is superseded by (and conflicts with) @dsh-software-factory/dsh-always-on")
 for e in errors:
     print(e, file=sys.stderr)
 sys.exit(1 if errors else 0)

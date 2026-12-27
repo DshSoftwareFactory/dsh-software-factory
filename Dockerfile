@@ -25,7 +25,7 @@
 #      venv (README.md "Developer tools"; AI CLIs are out of scope), on top of
 #      what upstream already ships;
 #   3. dsh plugins pre-installed in a seed `web` profile (tools/dsh-plugins),
-#      and upstream's bundled @louisremi/dsh-always-on switched on
+#      and upstream's bundled @dsh-software-factory/dsh-always-on switched on
 #      (DSH_ALWAYS_ON=1; upstream ships it off);
 #   4. a model-facing AGENTS.md describing all of the above (agents/AGENTS.md);
 #   5. BASH_ENV, giving the agent's shell a persistent per-project TMPDIR
@@ -439,7 +439,7 @@ ARG DSH_MODULES=/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deeps
 # superagent step below strips Chromium and the desktop stack).
 # Every variant: upstream ships gh and glab in /usr/local/bin (we no longer
 # install them; README "Developer tools" lists them with a *).
-# Every variant: upstream bundles @louisremi/dsh-always-on (its bundle patch is
+# Every variant: upstream bundles @dsh-software-factory/dsh-always-on (its bundle patch is
 # in upstream's CMD, restated below) and it honours DSH_ALWAYS_ON, which we set
 # to 1 at the end; the plugin is no longer in our seed profile.
 RUN set -eux; \
@@ -649,7 +649,7 @@ ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/devto
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
     BASH_ENV=${BASH_ENV_SCRIPT}
 
-# Upstream bundles @louisremi/dsh-always-on (Download / Show files / Edit,
+# Upstream bundles @dsh-software-factory/dsh-always-on (Download / Show files / Edit,
 # Files-tree management, no "Open in <app>") but ships it off (DSH_ALWAYS_ON=0).
 # This image is for remote browsers, where it is the point: on by default.
 # DSH_ALWAYS_ON=0 at run time restores stock dsh; DSH_ALWAYS_ON_CDN=0 keeps

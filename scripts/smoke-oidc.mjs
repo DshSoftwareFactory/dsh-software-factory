@@ -1,5 +1,5 @@
 // In-container check of a real OIDC sign-in through the seeded
-// @louisremi/dsh-oidc-login, run by scripts/smoke.sh through
+// @dsh-software-factory/dsh-oidc-login, run by scripts/smoke.sh through
 // `docker exec -i ... node`:
 //
 //   node --input-type=module - < scripts/smoke-oidc.mjs

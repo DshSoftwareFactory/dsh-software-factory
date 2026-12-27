@@ -30,16 +30,16 @@ below). On top of each base it adds only:
    "Developer tools" section of `README.md` (AI coding-agent CLIs are out of
    scope; `ocr` is a delegation-mode review CLI). `gh` and `glab` are listed
    there too, marked `*`: upstream ships them, we do not install them;
-3. **dsh plugins**: upstream's bundled `@louisremi/dsh-always-on` switched
+3. **dsh plugins**: upstream's bundled `@dsh-software-factory/dsh-always-on` switched
    on (`ENV DSH_ALWAYS_ON=1`; upstream ships it off; Download/Show files/Edit
    instead of the dead "open locally" buttons; its patch is in upstream's
    `CMD`, and it is deliberately *not* in the seed profile, which would load
-   it twice), and in a seed `web` profile: `@louisremi/dsh-github-login`
+   it twice), and in a seed `web` profile: `@dsh-software-factory/dsh-github-login`
    (recommended sign-in, enabled, inert until `DSH_GITHUB_AUTH_CLIENT_ID` is
    set: "Login with GitHub" button backed by a zero-permission GitHub App with
    OAuth 2.0 + PKCE `S256` and `login:id` allowlist pinning; dsh's native
    sign-in keeps working at `/?login=native` and `/?token=`),
-   `@louisremi/dsh-oidc-login` (alternative sign-in, enabled, inert until
+   `@dsh-software-factory/dsh-oidc-login` (alternative sign-in, enabled, inert until
    `DSH_OIDC_*` is set: sign-in at `/auth/login` through an OIDC provider such
    as Pocket ID, with its own dsh authentication provider; dsh's own `/`
    sign-in keeps working),
