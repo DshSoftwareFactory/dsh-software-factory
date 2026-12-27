@@ -348,6 +348,7 @@ release_plan_tests() {
 
   # tag-free and next-tag against a fake registry: FAKE_TAGS are the tags it
   # has (served two per page), FAKE_MODE an outage or a private package.
+  # FAKE_RELEASES are the GitHub releases next-tag also counts.
   cat > "${fb}/curl" <<'FAKE'
 #!/usr/bin/env bash
 for url; do :; done
@@ -366,7 +367,7 @@ case "${FAKE_MODE:-}:${url}" in
 esac
 FAKE
   chmod +x "${fb}/curl"
-  reg() { local tags="$1" mode="$2"; shift 2; PATH="${fb}:${PATH}" rp_env FAKE_TAGS="${tags}" FAKE_MODE="${mode}" "$@" 2>/dev/null; }
+  reg() { local tags="$1" mode="$2"; shift 2; PATH="${fb}:${PATH}" rp_env RELEASE_PLAN_RELEASES="${FAKE_RELEASES:-}" FAKE_TAGS="${tags}" FAKE_MODE="${mode}" "$@" 2>/dev/null; }
   if reg "${up}-bwrap.2-augmented.5" "" "${rp}" tag-free "${up}-augmented.5"; then
     echo "  tag-free must fail when any variant tag exists" >&2; rc=1
   fi
@@ -379,18 +380,26 @@ FAKE
   # the highest N is on the last page, on another variant's tag; other releases do not count
   [[ "$(reg "latest ${up}-augmented.2 bwrap ${up}x-augmented.40 1.2.2-r1-augmented.30 ${up}-bwrap.2-superagent-augmented.11" "" "${nt}")" == "${up}-augmented.12" ]] \
     || { echo "  next-tag must read every page and count every variant" >&2; rc=1; }
+  # a release whose images are not on GHCR (from before the move there) still uses up its N
+  [[ "$(FAKE_RELEASES="1.2.2-r1-augmented.30"$'\n'"${t2}"$'\n'"${up}-bwrap.2-augmented.4" reg "${t1}" "" "${nt}")" == "${up}-augmented.5" ]] \
+    || { echo "  next-tag must count GitHub releases" >&2; rc=1; }
+  [[ "$(FAKE_RELEASES="${t2}" reg "${up}-augmented.3" "" "${nt}")" == "${up}-augmented.4" ]] \
+    || { echo "  next-tag must take the highest N of tags and releases" >&2; rc=1; }
   for mode in down late private; do
     if reg "" "${mode}" "${rp}" tag-free "${up}-augmented.6"; then echo "  tag-free must fail when the registry does (${mode})" >&2; rc=1; fi
     if reg "" "${mode}" "${nt}" >/dev/null; then echo "  next-tag must fail when the registry does (${mode})" >&2; rc=1; fi
   done
   if reg "a b c" page2 "${nt}" >/dev/null; then echo "  next-tag must fail when a later page fails" >&2; rc=1; fi
-  rm -f "${fb}/curl"
 
   # a failing GitHub API is fatal, never a silent "nothing to publish"
   printf '#!/bin/sh\necho "HTTP 502" >&2\nexit 1\n' > "${fb}/gh"; chmod +x "${fb}/gh"
   if PATH="${fb}:${PATH}" rp_env "${rp}" decide push refs/heads/main "${c1}" >/dev/null 2>&1; then
     echo "  decide must fail when 'gh release list' fails" >&2; rc=1
   fi
+  if PATH="${fb}:${PATH}" rp_env FAKE_TAGS="${t1}" "${nt}" >/dev/null 2>&1; then
+    echo "  next-tag must fail when 'gh release list' fails" >&2; rc=1
+  fi
+  rm -f "${fb}/curl"
   if PATH="${fb}:${PATH}" rp_env "${rp}" last-release >/dev/null 2>&1; then
     echo "  last-release must fail when 'gh release list' fails" >&2; rc=1
   fi
