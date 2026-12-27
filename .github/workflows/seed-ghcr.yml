@@ -1,10 +1,10 @@
 name: Seed GHCR
 
-# One-time, to be deleted afterwards: copies every tag still in the old Docker
-# Hub repository to GHCR, digest for digest, the moving tags last. The package
-# then exists (scripts/registry.sh refuses to compute a tag without it), and a
-# deployment that pins or rolls back to an older tag finds it under the image
-# name the compose files now use. Safe to re-run: it resumes where it stopped.
+# One-time, to be deleted afterwards: copies the last release, its moving tags
+# and the release one deployment still pins from the old Docker Hub repository
+# to GHCR, digest for digest. The package then exists (scripts/registry.sh
+# refuses to compute a tag without it), N continues, and deployments can change
+# the image name without changing the image.
 
 on:
   workflow_dispatch:
@@ -21,7 +21,7 @@ jobs:
   seed:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
-    timeout-minutes: 180
+    timeout-minutes: 60
     env:
       SOURCE: docker.io/louisremi/dsh-software-factory
       TARGET: ghcr.io/dshsoftwarefactory/dsh-software-factory
@@ -54,34 +54,8 @@ jobs:
             [[ "${copied}" == "${digest}" ]] || { echo "::error::${TARGET}:${tag} is ${copied}, expected ${digest}"; exit 1; }
             echo "- \`${TARGET}:${tag}\` \`${digest}\`" >> "$GITHUB_STEP_SUMMARY"
           done <<'TAGS'
-          0.3.0-rc.2-r1-augmented.3 sha256:770fe3c7a2bd7c29c74a452dfd5bffc8dacca37d7ecbc0569bf76ff5c0f573c7
-          0.3.0-rc.2-r1-bwrap.1-augmented.3 sha256:cf41308c37e7fd26862643bc3bfeba76a301e5b960dee8af300bed420410a54d
-          0.3.0-rc.2-r1-ungoogled.1-augmented.3 sha256:73ed02710b0a9ea47f40a4c7648f1198d756c3749a038c67574674c2d2fbbe42
-          0.3.0-rc.2-r1-bwrap.1-superagent-augmented.3 sha256:aa0c765df65e347fa05f82a26b0bf2c122033b999bd929b472ab3d3bb8df9f83
-          0.3.0-rc.3-r1-augmented.1 sha256:37a026aa14f5b77701a8442dfdc9230429d0f3ea53e1ec4881219944c244a1a7
-          0.3.0-rc.3-r1-bwrap.1-augmented.1 sha256:7219885f78b7b3e12feba624de597189383296a5991a37b84b305889a8394172
-          0.3.0-rc.3-r1-ungoogled.1-augmented.1 sha256:cb2b8cffbc7e9cc59f61ee0cec8b5102bb81abdd515577d194557344b3146479
-          0.3.0-rc.3-r1-bwrap.1-superagent-augmented.1 sha256:7d4638a03fdb3128a41b39859316beb99406a989191a6c4c6f0878e50dbb69ec
-          0.3.0-rc.4-r1-augmented.1 sha256:d55a50fead2044acb45b6267d7f68ab2f1c8eb5a2d460a292c1908320bdb8d52
-          0.3.0-rc.4-r1-bwrap.1-augmented.1 sha256:538d5ddbab85956afccae6ef88c3c04f7c830b25d0ac61ecea58a2bbf5028d4b
-          0.3.0-rc.4-r1-ungoogled.1-augmented.1 sha256:5ae91573e6153af998a95658d35544eb30f347f84c356d528b16717a728430a6
-          0.3.0-rc.4-r1-bwrap.1-superagent-augmented.1 sha256:c3984c1bab8996c1884685420e53d0c10cd03b79a51f73bc6afff3d0025c4824
           0.3.0-rc.4-r1-augmented.3 sha256:3805f54b9ed0860e25c74f16122f36584fe62f53a0bf431869b4b75bf1121d8a
-          0.3.0-rc.4-r1-bwrap.1-augmented.3 sha256:825d8c9e250e2560fa85d6c0e7d23af2e6e97a3cf0686ef2c23a39c28548b316
-          0.3.0-rc.4-r1-ungoogled.1-augmented.3 sha256:ef5cc555d4683f4bcc7fa0ba1ba8113372728ad38dbb321050226e4d906036d3
           0.3.0-rc.4-r1-bwrap.1-superagent-augmented.3 sha256:63a83f9de09b2c04f224c1fef14f16a943596c91b83f80a0c606762577318d30
-          0.3.0-rc.4-r1-augmented.4 sha256:5271489b768fc79c5b7bc311a9b13ef3559aa24c66b0f147f0f9cc0bcdd15398
-          0.3.0-rc.4-r1-bwrap.1-augmented.4 sha256:3b71db96f6864a470546f93dc229db1b42a29e2e02a7da23f3ff51a3d126e229
-          0.3.0-rc.4-r1-ungoogled.1-augmented.4 sha256:5d1574141abc0e626c532a5e33e630943dcf55e5855ea7e027c6ebd707d04744
-          0.3.0-rc.4-r1-bwrap.1-superagent-augmented.4 sha256:6a5fbd460f27199796e64bf7782cdd6261db36127d4ee37432e9f8707c838299
-          0.3.0-rc.5-r1-augmented.1 sha256:eb2f857c2e35863f0878d3ae6828d8293d54285d1a714deea60366169028feb4
-          0.3.0-rc.5-r1-bwrap.1-augmented.1 sha256:932f73753cabaaa8da090f3929f4984be39bb8d95e6f78312b4ddbff71f7fea7
-          0.3.0-rc.5-r1-ungoogled.1-augmented.1 sha256:66ba335282648b5d4a71a28a8415c1df5e2b1597cf071ada34eb835011e3c86f
-          0.3.0-rc.5-r1-bwrap.1-superagent-augmented.1 sha256:e700d2dbe93aba4a8c4c7c22d27db006cf1a8c144b9169ddcd1dbb05595eb786
-          0.4.0-alpha.1-r1-augmented.1 sha256:4f1e4ec0346fd9a44c8c3e7259c9629e00af759a90dbc246397b0b573f251362
-          0.4.0-alpha.1-r1-bwrap.1-augmented.1 sha256:ce00a42d3fdaa5841e84e254f739edc0c30defdddcba9d92249bf80202746955
-          0.4.0-alpha.1-r1-ungoogled.1-augmented.1 sha256:3e3a54f04a054e0a52aafeef5d744b4ee30d37977755689d9614eca0d880682e
-          0.4.0-alpha.1-r1-bwrap.1-superagent-augmented.1 sha256:570422eadc16351cff3332bdbc3f0366c25e36ceaa14cae7360493a1888ad39c
           0.4.0-alpha.1-r1-augmented.2 sha256:149611c93d7ee672b536612c9b7c0e75fda7db43b5d78de7580c7fb3b23abbbb
           0.4.0-alpha.1-r1-bwrap.1-augmented.2 sha256:e8e999aa9acdfec698d692f9196e01380a0caae2bec0002b5ff40f3b1ad7cf80
           0.4.0-alpha.1-r1-ungoogled.1-augmented.2 sha256:6e8ca8e30dcbf0a69fb36841926e9c1a1a3751eb9c3ac6ef68e2d1f4ad0f11e0

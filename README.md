@@ -208,8 +208,7 @@ Each immutable tag is the upstream tag it is built from plus
 are linux/amd64 and linux/arm64, and each publish has a
 [GitHub Release](https://github.com/DshSoftwareFactory/dsh-software-factory/releases).
 Images were on Docker Hub (`louisremi/dsh-software-factory`) up to
-`0.4.0-alpha.1-r1-augmented.2`; that repository is no longer updated. The tags
-it still had, from `0.3.0-rc.2-r1-augmented.3` on, were copied to GHCR.
+`0.4.0-alpha.1-r1-augmented.2`; that repository is no longer updated.
 Upstream's `-market` image is not derived: its plugin market ships here as a
 plugin.
 

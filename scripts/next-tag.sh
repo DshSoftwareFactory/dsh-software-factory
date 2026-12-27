@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 # Print the next release tag: <X-rN>-<suffix>.<N> (the default variant's tag),
-# where N is one more than the highest N already used for this upstream release
-# by a tag on GHCR (any variant: they share the counter) or by a GitHub Release
-# (most releases from before the move to GHCR have no image there). The other
-# variants' tags for the same N: `release-plan.sh variant-tags <tag>`.
+# where N is one more than the highest N already published on GHCR for
+# this upstream release, across all variants (they share the counter). The
+# other variants' tags for the same N: `release-plan.sh variant-tags <tag>`.
 #
 #   scripts/next-tag.sh [repository]      default: IMAGE_REPO from tag-scheme.sh
 #
-# Anonymous registry access is enough (public package); the releases need `gh`,
-# signed in. A package that is missing or private is an error, not N=1
-# (scripts/registry.sh).
+# Anonymous registry access is enough (public package). A package that is
+# missing or private is an error, not N=1 (scripts/registry.sh).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -38,8 +36,7 @@ infix_re=""
 re="^${release//./\\.}${base_re}${infix_re}-${TAG_SUFFIX}\\.[1-9][0-9]*$"
 
 # Any failure aborts (never guess N, or a later run could overwrite a tag).
-if ! token="$(registry_token "${repo}")" || ! tags="$(registry_tags "${repo}" "${token}")" \
-  || ! releases="$("${root}/scripts/release-plan.sh" releases)"; then
+if ! token="$(registry_token "${repo}")" || ! tags="$(registry_tags "${repo}" "${token}")"; then
   echo "refusing to guess the next tag" >&2
   exit 1
 fi
@@ -49,6 +46,6 @@ while read -r name; do
     n="${name##*.}"
     (( n > max )) && max="${n}"
   fi
-done <<<"${tags}"$'\n'"${releases}"
+done <<<"${tags}"
 
 printf '%s-%s.%d\n' "${release}" "${TAG_SUFFIX}" "$((max + 1))"

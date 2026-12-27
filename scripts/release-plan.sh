@@ -5,8 +5,6 @@
 #   release-plan.sh base-lines [REV]            the `ARG BASE_<VARIANT>=` lines at REV (default: working tree)
 #   release-plan.sh upstream-tag [REV] [VARIANT] the upstream image tag of VARIANT's base (default: default,
 #                                               i.e. the upstream release <X-rN>; superagent: the bwrap base)
-#   release-plan.sh releases                    every non-draft release name, newest first. Fails if the
-#                                               GitHub API does; never guesses.
 #   release-plan.sh last-release                newest non-draft release named <...>-<suffix>.<N> whose
 #                                               commit is on main (empty if none). Anything else (a stray
 #                                               or failed hand-made release) is ignored. Fails if the
@@ -76,11 +74,11 @@ at_main_tip() {
 
 # Non-draft release tags, newest first. A failing API call is retried and then
 # fatal: a silent fallback would hide a missed publish.
-release_tags() {  # release_tags [LIMIT]
+release_tags() {
   if [[ -v RELEASE_PLAN_RELEASES ]]; then printf '%s\n' "${RELEASE_PLAN_RELEASES}"; return 0; fi
   local out
   for _ in 1 2 3; do
-    if out="$(gh release list --limit "${1:-30}" --json tagName,isDraft,createdAt \
+    if out="$(gh release list --limit 30 --json tagName,isDraft,createdAt \
         --jq '[.[] | select(.isDraft | not)] | sort_by(.createdAt) | reverse | .[].tagName')"; then
       printf '%s\n' "${out}"
       return 0
@@ -189,7 +187,6 @@ shift
 case "${cmd}" in
   base-lines) base_lines "$@" ;;
   upstream-tag) upstream_tag "$@" ;;
-  releases) release_tags 1000 ;;
   last-release) last_release ;;
   upstream-changed) upstream_changed "$@" ;;
   validate-tag) validate_tag "$@" ;;
