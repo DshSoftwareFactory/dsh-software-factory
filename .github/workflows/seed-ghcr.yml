@@ -45,7 +45,10 @@ jobs:
               [[ "${out}" == "${digest}" ]] || { echo "::error::${TARGET}:${tag} already exists as ${out}"; exit 1; }
               echo "${tag}: already there"; continue
             fi
-            echo "${tag}: copying (${out##*$'\n'})"
+            # Only a clear "no such tag" may be copied over: `imagetools create`
+            # overwrites silently, so an outage must not read as a free tag.
+            [[ "${out}" == *"${TARGET}:${tag}: not found"* ]] || { echo "::error::${TARGET}:${tag} lookup failed (${out##*$'\n'}); refusing to guess"; exit 1; }
+            echo "${tag}: copying"
             docker buildx imagetools create --tag "${TARGET}:${tag}" "${SOURCE}@${digest}"
             copied="$(digest_of "${TARGET}:${tag}")"
             [[ "${copied}" == "${digest}" ]] || { echo "::error::${TARGET}:${tag} is ${copied}, expected ${digest}"; exit 1; }
