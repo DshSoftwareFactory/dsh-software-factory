@@ -1120,19 +1120,26 @@ step "browser-sidecar examples (docs/superagent.md)"
 # check the documented combinations (Kitesurf, Kitesurf + egress overlay,
 # Chromium + egress overlay) layered on the real compose files: every
 # deepseek-harness network needs an explicit interface_name outside Docker's
-# auto-generated eth* range (and no two networks may share one), and
-# DSH_WEB_RELAY_INTERFACE must name the primary network's interface. This is
-# issue #441's cheaper alternative: no Docker daemon, deterministic, though it
-# cannot catch a change in Docker's or Compose's own behaviour.
-doc_yaml_example() {  # doc_yaml_example <heading regex> <out file>
-  awk -v heading="$1" '
+# auto-generated eth* range (and no two networks may share one),
+# DSH_WEB_RELAY_INTERFACE must name the primary network's interface, and the
+# browser sidecar must stay on its own non-primary network(s) attached to
+# deepseek-harness. This is issue #441's cheaper alternative: no Docker daemon,
+# deterministic, though it cannot catch a change in Docker's or Compose's own
+# behaviour.
+doc_yaml_example() {  # doc_yaml_example <heading regex> <out file> [doc file]
+  local doc="${3:-docs/superagent.md}"
+  if ! awk -v heading="$1" '
     !seen && $0 ~ heading { seen = 1; next }
+    seen && !inblock && /^#+ / { exit }
     seen && !inblock && /^```yaml[[:space:]]*$/ { inblock = 1; next }
     inblock && /^```[[:space:]]*$/ { exit }
     inblock { print }
-  ' docs/superagent.md > "$2"
+  ' "${doc}" > "$2"; then
+    echo "  could not read the yaml example after heading '${1}' from ${doc}" >&2
+    return 1
+  fi
   if [[ ! -s "$2" ]]; then
-    echo "  no fenced yaml example after a heading matching '${1}' in docs/superagent.md" >&2
+    echo "  no fenced yaml example after a heading matching '${1}' in ${doc}" >&2
     return 1
   fi
 }
@@ -1152,6 +1159,21 @@ harness_networks_dump() {  # normalized deepseek-harness.networks of a compose f
             "merge\n" + ($n | to_entries | map("entry\t" + .key + "\t" + ((((.value // {}) | .interface_name) // "") | tostring)) | join("\n"))
           end
       end
+  ' "$1"
+}
+harness_relay_dump() {  # DSH_WEB_RELAY_INTERFACE of deepseek-harness: "set\t<value>" or "absent"
+  yq -r '
+    .services["deepseek-harness"].environment as $e
+    | if ($e | kind) == "map" then
+        (if ($e | has("DSH_WEB_RELAY_INTERFACE"))
+          then "set\t" + (($e.DSH_WEB_RELAY_INTERFACE // "") | tostring)
+          else "absent" end)
+      elif ($e | kind) == "seq" then
+        ($e | map(select(tostring | test("^DSH_WEB_RELAY_INTERFACE=")))
+          | if length > 0
+            then "set\t" + (.[-1] | tostring | sub("^DSH_WEB_RELAY_INTERFACE="; ""))
+            else "absent" end)
+      else "absent" end
   ' "$1"
 }
 apply_harness_networks() {  # apply_harness_networks <compose file> <state tsv>
@@ -1200,34 +1222,44 @@ apply_harness_networks() {  # apply_harness_networks <compose file> <state tsv>
   rm -f "$dump" "${state}.new"
   return "${rc}"
 }
-browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compose files...>
-  local label="$1" overlay="$2" f
+harness_base_networks() {  # harness_base_networks <state file> <label> <base compose files...>
+  # Applies the base compose files to <state file> and prints the primary
+  # network: the one base network, or Compose's implicit `default` if none.
+  local state="$1" label="$2" f
   shift 2
-  local tmp base effective primary relay rc=0 name iface primary_iface="" primary_present=0
-  local -a primaries=() browser_nets=()
-  local -A seen=() iface_of=()
-  tmp="$(mktemp -d)"
-  base="${tmp}/base.tsv"; : > "${base}"
+  local -a primaries=()
+  : > "${state}"
   for f in "$@"; do
-    if ! apply_harness_networks "$f" "${base}"; then
-      rm -rf "${tmp}"
+    if ! apply_harness_networks "$f" "${state}"; then
       echo "  ${label}: failed to read networks from ${f}" >&2
       return 1
     fi
   done
-  # Without the sidecar overlay, a service with no explicit networks in the base
-  # files would join Compose's implicit default network.
-  if [[ -s "${base}" ]]; then
-    mapfile -t primaries < <(cut -f1 "${base}" | sort -u)
+  if [[ -s "${state}" ]]; then
+    mapfile -t primaries < <(cut -f1 "${state}" | sort -u)
   else
     primaries=("default")
   fi
   if [[ ${#primaries[@]} -ne 1 ]]; then
     echo "  ${label}: expected exactly one primary network from the base compose files, got: ${primaries[*]:-none}" >&2
+    return 1
+  fi
+  printf '%s\n' "${primaries[0]}"
+}
+browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compose files...>
+  local label="$1" overlay="$2"
+  shift 2
+  local -a base_files=("$@")
+  local tmp base effective primary relay rc=0 name iface rv
+  local primary_iface="" primary_present=0 browser_net browser_count=0
+  local -a browser_nets=()
+  local -A seen=() iface_of=()
+  tmp="$(mktemp -d)"
+  base="${tmp}/base.tsv"
+  if ! primary="$(harness_base_networks "${base}" "${label}" "${base_files[@]}")"; then
     rm -rf "${tmp}"
     return 1
   fi
-  primary="${primaries[0]}"
   effective="${tmp}/effective.tsv"; cp "${base}" "${effective}"
   if ! apply_harness_networks "$overlay" "${effective}"; then
     rm -rf "${tmp}"
@@ -1272,7 +1304,6 @@ browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compo
       elif ($n | kind) == "map" then $n | keys | map(tostring) | join("\n")
       else "" end
   ' "${overlay}")
-  local browser_net browser_count=0
   for browser_net in "${browser_nets[@]}"; do
     [[ -n "${browser_net}" ]] || continue
     browser_count=$((browser_count + 1))
@@ -1289,7 +1320,16 @@ browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compo
     echo "  ${label}: the browser service declares no network" >&2
     rc=1
   fi
-  relay="$(yq -r '.services["deepseek-harness"].environment.DSH_WEB_RELAY_INTERFACE // ""' "${overlay}")"
+  # The relay interface comes from the merged base + overlay environment.
+  relay=""
+  for f in "${base_files[@]}" "${overlay}"; do
+    if ! rv="$(harness_relay_dump "$f")"; then
+      rm -rf "${tmp}"
+      echo "  ${label}: failed to read DSH_WEB_RELAY_INTERFACE from ${f}" >&2
+      return 1
+    fi
+    if [[ "${rv}" == set$'\t'* ]]; then relay="${rv#*$'\t'}"; fi
+  done
   if [[ -z "${relay}" ]]; then
     echo "  ${label}: the example sets no DSH_WEB_RELAY_INTERFACE" >&2
     rc=1
@@ -1302,7 +1342,8 @@ browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compo
 }
 browser_sidecar_examples() {
   local tmp rc=0 base primary_name
-  local -a primaries=()
+  local -a base_files=(compose.yaml compose.superagent.yaml)
+  local -a egress_files=(compose.yaml compose.superagent.yaml compose.superagent-egress.yaml)
   tmp="$(mktemp -d)"
   if ! doc_yaml_example '^### Example: Kitesurf sidecar' "${tmp}/kitesurf.yaml" \
     || ! doc_yaml_example '^### Alternative: Chromium headless-shell' "${tmp}/chromium.yaml"; then
@@ -1312,24 +1353,11 @@ browser_sidecar_examples() {
   # Kitesurf + egress overlay follows the example's prose: replace `default:`
   # under deepseek-harness.networks with the egress overlay's primary network
   # and drop the no-effect gw_priority (an internal network has no gateway).
-  base="${tmp}/egress-base.tsv"; : > "${base}"
-  if ! apply_harness_networks compose.yaml "${base}" \
-    || ! apply_harness_networks compose.superagent.yaml "${base}" \
-    || ! apply_harness_networks compose.superagent-egress.yaml "${base}"; then
+  base="${tmp}/egress-base.tsv"
+  if ! primary_name="$(harness_base_networks "${base}" "Kitesurf + egress overlay" "${egress_files[@]}")"; then
     rm -rf "${tmp}"
     return 1
   fi
-  if [[ -s "${base}" ]]; then
-    mapfile -t primaries < <(cut -f1 "${base}" | sort -u)
-  else
-    primaries=("default")
-  fi
-  if [[ ${#primaries[@]} -ne 1 ]]; then
-    echo "  Kitesurf + egress overlay: expected exactly one primary network from compose.superagent-egress.yaml, got: ${primaries[*]:-none}" >&2
-    rm -rf "${tmp}"
-    return 1
-  fi
-  primary_name="${primaries[0]}"
   if [[ "$(yq -r '.services["deepseek-harness"].networks.default | tag' "${tmp}/kitesurf.yaml")" != '!!map' ]]; then
     echo "  Kitesurf example has no mapping under deepseek-harness.networks.default" >&2
     rm -rf "${tmp}"
@@ -1343,17 +1371,226 @@ browser_sidecar_examples() {
     rm -rf "${tmp}"
     return 1
   fi
-  browser_sidecar_combo "Kitesurf" "${tmp}/kitesurf.yaml" \
-    compose.yaml compose.superagent.yaml || rc=1
-  browser_sidecar_combo "Kitesurf + egress overlay" "${tmp}/kitesurf-egress.yaml" \
-    compose.yaml compose.superagent.yaml compose.superagent-egress.yaml || rc=1
-  browser_sidecar_combo "Chromium + egress overlay" "${tmp}/chromium.yaml" \
-    compose.yaml compose.superagent.yaml compose.superagent-egress.yaml || rc=1
+  browser_sidecar_combo "Kitesurf" "${tmp}/kitesurf.yaml" "${base_files[@]}" || rc=1
+  browser_sidecar_combo "Kitesurf + egress overlay" "${tmp}/kitesurf-egress.yaml" "${egress_files[@]}" || rc=1
+  browser_sidecar_combo "Chromium + egress overlay" "${tmp}/chromium.yaml" "${egress_files[@]}" || rc=1
+  rm -rf "${tmp}"
+  return "${rc}"
+}
+browser_sidecar_check_tests() {
+  local tmp rc=0 state want
+  tmp="$(mktemp -d)"
+  state="${tmp}/state"
+  # doc_yaml_example extraction is bounded to the heading's section and needs
+  # a ```yaml fence.
+  cat > "${tmp}/good.md" <<'MD'
+## Example: Fixture
+```yaml
+services:
+  deepseek-harness:
+    nets: good
+```
+
+## Other
+```yaml
+nets: wrong
+```
+MD
+  if ! doc_yaml_example '^## Example: Fixture' "${tmp}/good.yaml" "${tmp}/good.md"; then
+    echo "  doc_yaml_example failed on a valid fixture" >&2
+    rc=1
+  elif ! grep -qF 'nets: good' "${tmp}/good.yaml" || grep -qF 'nets: wrong' "${tmp}/good.yaml"; then
+    echo "  doc_yaml_example did not stop at the heading's section" >&2
+    rc=1
+  fi
+  cat > "${tmp}/missing.md" <<'MD'
+## Example: Fixture
+Prose without a yaml fence.
+
+## Other
+```yaml
+nets: wrong
+```
+MD
+  if doc_yaml_example '^## Example: Fixture' "${tmp}/missing.yaml" "${tmp}/missing.md" >/dev/null 2>&1; then
+    echo "  doc_yaml_example crossed into the next section" >&2
+    rc=1
+  fi
+  cat > "${tmp}/wrong-fence.md" <<'MD'
+## Example: Fixture
+```yml
+nets: wrong
+```
+MD
+  if doc_yaml_example '^## Example: Fixture' "${tmp}/wrong-fence.yaml" "${tmp}/wrong-fence.md" >/dev/null 2>&1; then
+    echo "  doc_yaml_example accepted a non-yaml fence" >&2
+    rc=1
+  fi
+
+  # harness_networks_dump/apply_harness_networks: absent, merge (map and plain
+  # sequence), replace (!override sequence and map).
+  printf 'one\tweb0\ntwo\tweb1\n' > "${state}"
+  cat > "${tmp}/absent.yaml" <<'YAML'
+services:
+  deepseek-harness:
+    image: x
+YAML
+  apply_harness_networks "${tmp}/absent.yaml" "${state}" || rc=1
+  want="$(printf 'one\tweb0\ntwo\tweb1\n' | sort)"
+  [[ "$(sort "${state}")" == "${want}" ]] || { echo "  absent networks changed the state" >&2; rc=1; }
+
+  printf 'one\tweb0\ntwo\tweb1\n' > "${state}"
+  cat > "${tmp}/merge-map.yaml" <<'YAML'
+services:
+  deepseek-harness:
+    networks:
+      two:
+      three:
+        interface_name: web2
+YAML
+  apply_harness_networks "${tmp}/merge-map.yaml" "${state}" || rc=1
+  want="$(printf 'one\tweb0\ntwo\tweb1\nthree\tweb2\n' | sort)"
+  [[ "$(sort "${state}")" == "${want}" ]] || { echo "  merge of a network mapping failed" >&2; rc=1; }
+
+  printf 'one\tweb0\ntwo\tweb1\n' > "${state}"
+  cat > "${tmp}/merge-seq.yaml" <<'YAML'
+services:
+  deepseek-harness:
+    networks:
+      - two
+      - three
+YAML
+  apply_harness_networks "${tmp}/merge-seq.yaml" "${state}" || rc=1
+  want="$(printf 'one\tweb0\ntwo\tweb1\nthree\t\n' | sort)"
+  [[ "$(sort "${state}")" == "${want}" ]] || { echo "  merge of a plain networks sequence failed" >&2; rc=1; }
+
+  printf 'one\tweb0\ntwo\tweb1\n' > "${state}"
+  cat > "${tmp}/override-seq.yaml" <<'YAML'
+services:
+  deepseek-harness:
+    networks: !override
+      - two
+YAML
+  apply_harness_networks "${tmp}/override-seq.yaml" "${state}" || rc=1
+  want="$(printf 'two\t\n')"
+  [[ "$(sort "${state}")" == "${want}" ]] || { echo "  !override networks sequence did not replace the state" >&2; rc=1; }
+
+  printf 'one\tweb0\ntwo\tweb1\n' > "${state}"
+  cat > "${tmp}/override-map.yaml" <<'YAML'
+services:
+  deepseek-harness:
+    networks: !override
+      two:
+        interface_name: web9
+YAML
+  apply_harness_networks "${tmp}/override-map.yaml" "${state}" || rc=1
+  want="$(printf 'two\tweb9\n' | sort)"
+  [[ "$(sort "${state}")" == "${want}" ]] || { echo "  !override networks mapping did not replace the state" >&2; rc=1; }
+
+  # Full-combo fixtures: a valid overlay passes (including list-form environment
+  # and a relay interface inherited from the base file); regressions fail.
+  cat > "${tmp}/base.yaml" <<'YAML'
+services:
+  deepseek-harness:
+    image: example
+YAML
+  cat > "${tmp}/base-relay.yaml" <<'YAML'
+services:
+  deepseek-harness:
+    image: example
+    environment:
+      DSH_WEB_RELAY_INTERFACE: web0
+YAML
+  cat > "${tmp}/overlay.yaml" <<'YAML'
+services:
+  browser:
+    image: browser
+    networks:
+      - sidecar
+  deepseek-harness:
+    environment:
+      DSH_WEB_RELAY_INTERFACE: web0
+    networks:
+      default:
+        interface_name: web0
+      sidecar:
+        interface_name: browser0
+networks:
+  sidecar:
+YAML
+  cat > "${tmp}/overlay-no-env.yaml" <<'YAML'
+services:
+  browser:
+    image: browser
+    networks:
+      - sidecar
+  deepseek-harness:
+    networks:
+      default:
+        interface_name: web0
+      sidecar:
+        interface_name: browser0
+networks:
+  sidecar:
+YAML
+  cat > "${tmp}/overlay-list-env.yaml" <<'YAML'
+services:
+  browser:
+    image: browser
+    networks:
+      - sidecar
+  deepseek-harness:
+    environment:
+      - DSH_WEB_RELAY_INTERFACE=web0
+    networks:
+      default:
+        interface_name: web0
+      sidecar:
+        interface_name: browser0
+networks:
+  sidecar:
+YAML
+  cat > "${tmp}/bad-override.yaml" <<'YAML'
+services:
+  browser:
+    image: browser
+    networks:
+      - sidecar
+  deepseek-harness:
+    environment:
+      DSH_WEB_RELAY_INTERFACE: web0
+    networks: !override
+      sidecar:
+        interface_name: browser0
+networks:
+  sidecar:
+YAML
+  sed 's/DSH_WEB_RELAY_INTERFACE: web0/DSH_WEB_RELAY_INTERFACE: browser0/' "${tmp}/overlay.yaml" > "${tmp}/bad-relay.yaml"
+  sed 's/        interface_name: browser0/        interface_name: web0/' "${tmp}/overlay.yaml" > "${tmp}/bad-dup-iface.yaml"
+  sed '/        interface_name: browser0/d' "${tmp}/overlay.yaml" > "${tmp}/bad-no-iface.yaml"
+  sed 's/      - sidecar/      - default/' "${tmp}/overlay.yaml" > "${tmp}/bad-browser-primary.yaml"
+
+  if ! browser_sidecar_combo "fixture" "${tmp}/overlay.yaml" "${tmp}/base.yaml" >/dev/null 2>&1; then
+    echo "  a valid sidecar example fixture should pass" >&2; rc=1
+  fi
+  if ! browser_sidecar_combo "fixture" "${tmp}/overlay-list-env.yaml" "${tmp}/base.yaml" >/dev/null 2>&1; then
+    echo "  a list-form environment fixture should pass" >&2; rc=1
+  fi
+  if ! browser_sidecar_combo "fixture" "${tmp}/overlay-no-env.yaml" "${tmp}/base-relay.yaml" >/dev/null 2>&1; then
+    echo "  an inherited relay interface fixture should pass" >&2; rc=1
+  fi
+  local bad
+  for bad in bad-relay bad-dup-iface bad-no-iface bad-browser-primary bad-override; do
+    if browser_sidecar_combo "fixture" "${tmp}/${bad}.yaml" "${tmp}/base.yaml" >/dev/null 2>&1; then
+      echo "  regressed fixture ${bad}.yaml should fail" >&2; rc=1
+    fi
+  done
   rm -rf "${tmp}"
   return "${rc}"
 }
 if command -v yq >/dev/null 2>&1; then
   check "browser-sidecar examples: every deepseek-harness network has a distinct non-eth* interface_name, the relay interface matches the primary network, and the browser sidecar stays on its own attached network" browser_sidecar_examples
+  check "browser-sidecar example check: extraction, network merge/replace/absent paths and regressed fixtures are tested" browser_sidecar_check_tests
 else
   skip_or_strict "yq not installed (browser-sidecar example checks)"
 fi
