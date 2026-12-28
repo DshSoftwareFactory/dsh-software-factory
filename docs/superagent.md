@@ -657,8 +657,8 @@ the only access control**:
   gateway there with `gw_priority` when the primary network has one (a network
   with `internal: true` never provides the default gateway), and point
   `DSH_WEB_RELAY_INTERFACE` at the same name, so nothing listens on the
-  Harness's browser-network interface. Compose `priority` alone does not
-  determine interface names or the default gateway. Use a name outside Docker's
+  Harness's browser-network interface. Compose `priority` does not determine
+  interface names or the default gateway. Use a name outside Docker's
   auto-generated `eth*` range (for example `web0`, not `eth0`) so an explicit
   name cannot collide with another network's auto-generated interface.
 - **No mounts, no secrets:** no workspace, no Harness home, no credentials; no
@@ -717,16 +717,14 @@ services:
       DSH_BROWSER_CDP_URL: ws://browser:8787/devtools/browser
       # Pin upstream's web relay to the primary network so nothing listens on
       # the browser network interface (Docker Engine >= 28.1, Compose >= 2.36;
-      # `priority` alone does not set the interface name or default gateway).
+      # `priority` does not set the interface name or default gateway).
       DSH_WEB_RELAY_INTERFACE: web0
     networks:
       default:
         interface_name: web0
         gw_priority: 100
-        priority: 100
       superagent-browser:
         interface_name: browser0
-        priority: 10
     depends_on:
       browser:
         condition: service_started
@@ -742,10 +740,11 @@ When layered with [compose.superagent-egress.yaml](../compose.superagent-egress.
 keep this sidecar overlay after it (the egress overlay overrides
 `deepseek-harness.networks`), replace `default:` under
 `deepseek-harness.networks` with `superagent-internal:` (keeping
-`interface_name: web0` and `priority: 100`; drop the no-effect `gw_priority`,
-because an `internal: true` network provides no default gateway), and enforce
-outbound egress filtering on `superagent-browser` at the host firewall or use
-the Chromium sidecar below.
+`interface_name: web0`; drop the no-effect `gw_priority`, because an
+`internal: true` network provides no default gateway), and enforce outbound
+egress filtering on `superagent-browser` at the host firewall or use the
+Chromium sidecar below. Without that filtering, the Harness itself can reach
+the Internet directly through `superagent-browser`, bypassing Squid.
 The overlay sends the Harness's HTTP(S) traffic through Squid, which would
 refuse the sidecar: also set `NO_PROXY` and `no_proxy` to
 `localhost,127.0.0.1,::1,browser` in the Harness's `environment` (the overlay's
@@ -810,10 +809,8 @@ services:
     networks: !override
       superagent-internal:
         interface_name: web0
-        priority: 100
       superagent-browser:
         interface_name: browser0
-        priority: 10
     depends_on:
       browser:
         condition: service_started
