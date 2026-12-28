@@ -654,12 +654,13 @@ the only access control**:
   Upstream's Web relay (`dsh-web-relay`) binds a single concrete interface when
   the Harness joins multiple networks. Pin that interface's name with Compose
   `interface_name` (Docker Engine >= 28.1, Compose >= 2.36), keep the default
-  gateway on it with `gw_priority`, and point `DSH_WEB_RELAY_INTERFACE` at the
-  same name, so nothing listens on the Harness's browser-network interface.
-  Compose `priority` alone does not determine interface names or the default
-  gateway. Use a name outside Docker's auto-generated `eth*` range (for example
-  `web0`, not `eth0`) so an explicit name cannot collide with another network's
-  auto-generated interface.
+  gateway there with `gw_priority` when the primary network has one (a network
+  with `internal: true` never provides the default gateway), and point
+  `DSH_WEB_RELAY_INTERFACE` at the same name, so nothing listens on the
+  Harness's browser-network interface. Compose `priority` alone does not
+  determine interface names or the default gateway. Use a name outside Docker's
+  auto-generated `eth*` range (for example `web0`, not `eth0`) so an explicit
+  name cannot collide with another network's auto-generated interface.
 - **No mounts, no secrets:** no workspace, no Harness home, no credentials; no
   route to the host, LAN, cloud metadata (`169.254.169.254`), or other
   services.
@@ -689,8 +690,10 @@ Cloudflare account; page requests go through Cloudflare).
 ### Example: Kitesurf sidecar (default)
 
 Save this as a local overlay (for example `compose.superagent-browser.yaml`)
-and layer it after `compose.superagent.yaml`. Pin `ghcr.io/cloudflare/kitesurf`
-to a specific release tag and digest in production:
+and layer it after `compose.superagent.yaml`, or after
+`compose.superagent-egress.yaml` when using that overlay. Pin
+`ghcr.io/cloudflare/kitesurf` to a specific release tag and digest in
+production:
 
 ```yaml
 services:
@@ -736,10 +739,13 @@ networks:
 ```
 
 When layered with [compose.superagent-egress.yaml](../compose.superagent-egress.yaml),
-replace `default:` under `deepseek-harness.networks` with `superagent-internal:`
-(keeping `interface_name: web0`, `gw_priority: 100` and `priority: 100`), and
-enforce outbound egress filtering on `superagent-browser` at the host firewall
-or use the Chromium sidecar below.
+keep this sidecar overlay after it (the egress overlay overrides
+`deepseek-harness.networks`), replace `default:` under
+`deepseek-harness.networks` with `superagent-internal:` (keeping
+`interface_name: web0` and `priority: 100`; drop the no-effect `gw_priority`,
+because an `internal: true` network provides no default gateway), and enforce
+outbound egress filtering on `superagent-browser` at the host firewall or use
+the Chromium sidecar below.
 The overlay sends the Harness's HTTP(S) traffic through Squid, which would
 refuse the sidecar: also set `NO_PROXY` and `no_proxy` to
 `localhost,127.0.0.1,::1,browser` in the Harness's `environment` (the overlay's
@@ -760,6 +766,9 @@ together with the egress overlay:
 - The overlay sends the Harness's HTTP(S) traffic through Squid, which refuses
   private addresses: that address is added to `NO_PROXY` and `no_proxy`
   (the overlay's value, plus the sidecar).
+
+Layer this overlay after `compose.superagent.yaml` and
+`compose.superagent-egress.yaml`:
 
 ```yaml
 services:
@@ -796,10 +805,11 @@ services:
       NO_PROXY: localhost,127.0.0.1,::1,172.30.250.10
       no_proxy: localhost,127.0.0.1,::1,172.30.250.10
       DSH_WEB_RELAY_INTERFACE: web0
+    # Both networks are internal: no default gateway exists; the relay still
+    # binds web0.
     networks: !override
       superagent-internal:
         interface_name: web0
-        gw_priority: 100
         priority: 100
       superagent-browser:
         interface_name: browser0
