@@ -319,7 +319,8 @@ a commit. Prefer the compose form there.
 ## Your own `BASH_ENV`, and `TMPDIR`
 
 The image sets `BASH_ENV` so that every agent shell gets a persistent
-per-project `TMPDIR` (`<project>/.tmp`, ignored by git).
+per-project `TMPDIR` (`<project>/.tmp`, ignored by git; for Superagent Tickets,
+[a directory outside the checkout](superagent.md#ticket-directories)).
 
 - **If you set `BASH_ENV` yourself** (e.g. to an environment file on a tools
   volume), it replaces ours: source ours from it, instead of keeping a

@@ -14,11 +14,13 @@ pre-installed.
   calls (bwrap sandbox) or small and `noexec` (Landlock sandbox).
   `$DSH_HOME` (`/home/node/.dsh`) holds Harness data.
 - For scratch files use `$TMPDIR` from a shell command (set on every `bash`
-  call to `<project>/.tmp` — or `<ticket>/.tmp` in Superagent worktrees —
-  which persists between calls and allows executables). The shell hook writes
-  `$TMPDIR/.gitignore` (`*`) so git ignores it without editing the project's
-  `.gitignore`; do not hardcode `.tmp/` before `bash` has initialized `$TMPDIR`
-  or when `$TMPDIR` points elsewhere.
+  call, persists between calls and allows executables). It is
+  `<project>/.tmp`, which the shell hook makes git ignore without editing the
+  project's `.gitignore`. In a Superagent ticket it is
+  `<ticket root>/.tmp/<ticket>`, outside the checkout, so repo-wide linters
+  skip it; a scratch script there cannot import the project's `node_modules`,
+  so put such a script in the checkout and delete it after use. Do not
+  hardcode `.tmp/`.
 - `apt-get`, `sudo`, `npm install -g` and `pip install` into system or
   `/opt` paths all fail. See "Installing more" below.
 - The user reaches you only through the browser. They cannot see this
@@ -70,7 +72,7 @@ Prefer these to writing ad-hoc scripts. Check versions with `--version`.
 - Native `ocr review` is different: it calls an LLM itself and spends API
   tokens. It works only if the deployment configured it (`ocr llm test`
   succeeds); run it only when asked. Its sessions are saved under
-  `$TMPDIR/ocr-home/sessions` (the project's `.tmp`), so `ocr session list`,
+  `$TMPDIR/ocr-home/sessions` (see above), so `ocr session list`,
   `ocr review --resume` and `ocr session export` work from the same project.
   When `OCR_HOME` is set, never override or unset it: `ocr` already keeps
   sessions in `$TMPDIR/ocr-home/sessions` while reading its LLM endpoint from

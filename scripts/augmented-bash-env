@@ -17,17 +17,22 @@
 # - A TMPDIR that is already a writable directory is left alone.
 # - Projects live under $HOME (upstream sets HOME=/workspace, the mount point).
 #   Superagent Tickets each get a directory under a ticket root, which is a
-#   root of its own, so every Ticket gets <ticket>/.tmp: the walk below would
-#   otherwise stop at the first writable directory, and uncaged Executors
-#   (danger-full-access) can write the ticket root itself, so concurrent
-#   Tickets would share <root>/.tmp outside their worktrees. Ticket roots, all
-#   checked before $HOME: $DSH_SUPERAGENT_TICKET_ROOT (absolute),
+#   root of its own. Ticket roots, all checked before $HOME:
+#   $DSH_SUPERAGENT_TICKET_ROOT (absolute),
 #   $HOME/.superagent-tickets (this image's seeded default, docs/superagent.md)
 #   and ${DSH_HOME:-/home/node/.dsh}/state/superagent/work (the plugin's
 #   default, outside $HOME). A root set only in the panel or the seed file's
 #   executor.directory is not visible here (issue #375).
 #   Nothing happens when no root matches, when a root is unset, relative or /,
-#   or at a root itself; $HOME/.tmp and <ticket root>/.tmp are never created.
+#   or at a root itself; $HOME/.tmp is never created.
+# - A Ticket's TMPDIR is <ticket root>/.tmp/<ticket>, outside its checkout:
+#   linters that do not read .gitignore (`eslint .`) would otherwise fail on
+#   scratch files (issue #436). Executors are uncaged (danger-full-access), so
+#   they can write there; a caged session in a Ticket directory cannot, and
+#   falls back to <ticket>/.tmp by the walk below. <ticket>/.tmp still gets its
+#   .gitignore, because other tools write there by name (dsh-always-on's trash,
+#   browser downloads). A ticket root equal to $HOME is treated as $HOME, since
+#   its other directories are ordinary projects.
 # - Walking from the matched root down to $PWD, the first directory whose real
 #   (non-symlink) .tmp can really be written wins. Symlinked .tmp entries are
 #   refused so a repository cannot redirect TMPDIR (or .gitignore creation)
@@ -38,21 +43,55 @@
 #   that already exists, so a named pipe or symlink in .tmp cannot block or
 #   redirect it. A concurrent first call may create .tmp first; only its
 #   existence matters.
-# - The chosen .tmp gets a `.gitignore` of `*` when it has none (no file and
+# - That .tmp (for a Ticket, <ticket root>/.tmp too) gets a `.gitignore` of `*` when it has none (no file and
 #   no symlink there), written through a fresh mktemp file hard-linked into
 #   place, so git and dsh's change snapshots skip it without editing the
 #   project's own .gitignore. An existing .gitignore is never touched.
-# - Same code as upstream's /opt/deepseek-harness/bwrap-bash-env
+# - Same rules as upstream's /opt/deepseek-harness/bwrap-bash-env
 #   (runzhliu/deepseek-harness-docker#49) except the root rules above (upstream
 #   also accepts $HOME/.tmp, for sessions rooted at /workspace itself, and does
 #   not know about Superagent's ticket roots) and the .gitignore rule above.
-# - Never fail, print or leak variables: every `bash -c` sources this, also
+# - Never fail, print or leak variables or functions: every `bash -c` sources this, also
 #   under `set -euo pipefail`. Under `bash -x` its lines are not traced (the
 #   guard below runs with stderr discarded) unless BASH_XTRACEFD points
 #   elsewhere. Each call runs mktemp and rm for the probe; mkdir runs once per
 #   project, and mktemp, ln and rm for the .gitignore once per .tmp.
 
 { __dsh_tmp_flags=$-; set +x; } 2>/dev/null
+
+# Create directory $1 unless it exists. A symlink is refused, so an untrusted
+# repository cannot redirect TMPDIR (or .gitignore) into $DSH_HOME or
+# .git/hooks. mkdir may lose a race with a concurrent first call: only the
+# directory's existence matters, not which call created it.
+__dsh_tmp_mkdir() {
+  ! [ -L "$1" ] \
+    && { [ -d "$1" ] || command mkdir -m 0700 -- "$1" 2>/dev/null || [ -d "$1" ]; } \
+    && ! [ -L "$1" ]
+}
+
+# Make $1 the TMPDIR if it can really be written. The probe is a fresh file
+# that mktemp creates atomically (O_EXCL), so it never opens anything that
+# already exists: a FIFO there would block every call, a symlink would redirect
+# the write.
+__dsh_tmp_use() {
+  __dsh_tmp_mkdir "$1" \
+    && [ -w "$1" ] \
+    && __dsh_tmp_probe=$(command mktemp -- "$1/.dsh-probe.XXXXXXXXXX" 2>/dev/null) \
+    && command rm -f -- "$__dsh_tmp_probe" 2>/dev/null \
+    && export TMPDIR="$1"
+}
+
+# Make $1 ignore itself: dsh snapshots every non-ignored file into the small
+# /tmp. Same no-follow rule: link(2) never replaces an existing .gitignore,
+# file or symlink. Never fails.
+__dsh_tmp_ignore() {
+  if ! { [ -e "$1/.gitignore" ] || [ -L "$1/.gitignore" ]; } \
+    && __dsh_tmp_probe=$(command mktemp -- "$1/.dsh-probe.XXXXXXXXXX" 2>/dev/null); then
+    { printf '%s\n' '# Scratch directory (TMPDIR) of deepseek-harness-augmented: never committed.' '*' >"$__dsh_tmp_probe" \
+        && command ln -- "$__dsh_tmp_probe" "$1/.gitignore"; } 2>/dev/null || :
+    command rm -f -- "$__dsh_tmp_probe" 2>/dev/null || :
+  fi
+}
 
 if ! { [ -d "${TMPDIR:-}" ] && [ -w "${TMPDIR:-}" ]; }; then
   __dsh_tmp_root=
@@ -84,43 +123,43 @@ if ! { [ -d "${TMPDIR:-}" ] && [ -w "${TMPDIR:-}" ]; }; then
   if [ -n "$__dsh_tmp_root" ]; then
     __dsh_tmp_rest=${PWD#"$__dsh_tmp_root"/}
     __dsh_tmp_dir=$__dsh_tmp_root
+    if [ "$__dsh_tmp_root" != "$__dsh_tmp_home" ]; then
+      # A Ticket: <root>/<ticket>/..., or its scratch, <root>/.tmp/<ticket>/...
+      case $__dsh_tmp_rest in
+        .tmp) __dsh_tmp_ticket='' __dsh_tmp_rest='' ;;
+        .tmp/*)
+          __dsh_tmp_ticket=${__dsh_tmp_rest#.tmp/}
+          __dsh_tmp_ticket=${__dsh_tmp_ticket%%/*}
+          __dsh_tmp_rest=
+          ;;
+        *) __dsh_tmp_ticket=${__dsh_tmp_rest%%/*} ;;
+      esac
+      if [ -n "$__dsh_tmp_ticket" ] \
+        && __dsh_tmp_mkdir "$__dsh_tmp_root/.tmp" \
+        && __dsh_tmp_use "$__dsh_tmp_root/.tmp/$__dsh_tmp_ticket"; then
+        __dsh_tmp_ignore "$__dsh_tmp_root/.tmp"
+        if [ -n "$__dsh_tmp_rest" ] && __dsh_tmp_mkdir "$__dsh_tmp_root/$__dsh_tmp_ticket/.tmp"; then
+          __dsh_tmp_ignore "$__dsh_tmp_root/$__dsh_tmp_ticket/.tmp"
+        fi
+        __dsh_tmp_rest=
+      fi
+    fi
     while [ -n "$__dsh_tmp_rest" ]; do
       __dsh_tmp_dir=$__dsh_tmp_dir/${__dsh_tmp_rest%%/*}
       case $__dsh_tmp_rest in
         */*) __dsh_tmp_rest=${__dsh_tmp_rest#*/} ;;
         *) __dsh_tmp_rest= ;;
       esac
-      # mkdir may lose a race with a concurrent first call: only the
-      # directory's existence matters, not which call created it.
-      # The probe is a fresh file that mktemp creates atomically (O_EXCL),
-      # so it never opens anything that already exists: a FIFO there
-      # would block every call, a symlink would redirect the write.
-      # Refuse a symlinked .tmp so an untrusted repository cannot
-      # redirect TMPDIR (or .gitignore) into $DSH_HOME or .git/hooks.
-      if [ -w "$__dsh_tmp_dir" ] \
-        && ! [ -L "$__dsh_tmp_dir/.tmp" ] \
-        && { [ -d "$__dsh_tmp_dir/.tmp" ] || mkdir -m 0700 "$__dsh_tmp_dir/.tmp" 2>/dev/null || { ! [ -L "$__dsh_tmp_dir/.tmp" ] && [ -d "$__dsh_tmp_dir/.tmp" ]; }; } \
-        && ! [ -L "$__dsh_tmp_dir/.tmp" ] \
-        && [ -w "$__dsh_tmp_dir/.tmp" ] \
-        && __dsh_tmp_probe=$(command mktemp -- "$__dsh_tmp_dir/.tmp/.dsh-probe.XXXXXXXXXX" 2>/dev/null) \
-        && command rm -f -- "$__dsh_tmp_probe" 2>/dev/null; then
-        export TMPDIR="$__dsh_tmp_dir/.tmp"
-        # Self-ignoring .tmp: dsh snapshots every non-ignored file into
-        # the small /tmp. Same no-follow rule: link(2) never replaces
-        # an existing .gitignore, file or symlink.
-        if ! { [ -e "$TMPDIR/.gitignore" ] || [ -L "$TMPDIR/.gitignore" ]; } \
-          && __dsh_tmp_probe=$(command mktemp -- "$TMPDIR/.dsh-probe.XXXXXXXXXX" 2>/dev/null); then
-          { printf '%s\n' '# Scratch directory (TMPDIR) of deepseek-harness-augmented: never committed.' '*' >"$__dsh_tmp_probe" \
-              && command ln -- "$__dsh_tmp_probe" "$TMPDIR/.gitignore"; } 2>/dev/null || :
-          command rm -f -- "$__dsh_tmp_probe" 2>/dev/null || :
-        fi
+      if [ -w "$__dsh_tmp_dir" ] && __dsh_tmp_use "$__dsh_tmp_dir/.tmp"; then
+        __dsh_tmp_ignore "$TMPDIR"
         break
       fi
     done
   fi
 fi
 
-unset __dsh_tmp_dsh __dsh_tmp_home __dsh_tmp_cand __dsh_tmp_root __dsh_tmp_rest __dsh_tmp_dir __dsh_tmp_probe
+unset -f __dsh_tmp_mkdir __dsh_tmp_use __dsh_tmp_ignore
+unset __dsh_tmp_dsh __dsh_tmp_home __dsh_tmp_cand __dsh_tmp_root __dsh_tmp_rest __dsh_tmp_dir __dsh_tmp_probe __dsh_tmp_ticket
 case $__dsh_tmp_flags in
   *x*) unset __dsh_tmp_flags; set -x ;;
   *) unset __dsh_tmp_flags ;;

@@ -531,10 +531,10 @@ pass "BASH_ENV: symlinked .tmp is refused (not followed), read-only parent direc
 # Superagent Tickets each get a git worktree (.git as a file) under a ticket
 # root: this image's seeded /workspace/.superagent-tickets, the plugin's default
 # ${DSH_HOME}/state/superagent/work (outside HOME=/workspace), or
-# DSH_SUPERAGENT_TICKET_ROOT. Each Ticket must get its own self-ignoring .tmp,
-# so git status and `ocr delegate preview` skip scratch files, while the root
-# (and, for the plugin's default, state/superagent) never gets one. Under HOME,
-# the plain walk would stop at the writable root and share <root>/.tmp.
+# DSH_SUPERAGENT_TICKET_ROOT. Each Ticket must get its own scratch directory
+# outside its checkout, <root>/.tmp/<ticket>, so repo-wide linters that do not
+# read .gitignore skip it too (issue #436). <ticket>/.tmp still ignores itself:
+# other tools write there by name.
 sa_origin=/workspace/sa-origin
 in_scratch / sh -c "
   set -e
@@ -544,27 +544,38 @@ in_scratch / sh -c "
   git config user.email smoke@example.invalid
   git config user.name smoke
   printf 'package main\n' > main.go
-  git add main.go && git commit -qm init
+  printf 'export default [{ files: [\"**/*.js\"] }];\n' > eslint.config.mjs
+  printf 'export const ok = 1;\n' > ok.js
+  git add . && git commit -qm init
 " || fail "could not prepare the origin repository for the Superagent BASH_ENV smoke test"
 sa_n=0
 check_ticket_root() {   # <ticket root> [VAR=value...]: run from a fresh Ticket worktree under it
-  local ticket_root="$1" ticket got; shift
+  local ticket_root="$1" ticket tmp got; shift
   sa_n=$((sa_n + 1))
   ticket="${ticket_root}/ticket-${sa_n}"
+  tmp="${ticket_root}/.tmp/ticket-${sa_n}"
   in_scratch "${sa_origin}" sh -c "
     set -e
-    git worktree add -q -b agent/ticket-${sa_n} ${ticket}
+    git worktree add -q -b superagent/ticket-${sa_n} ${ticket}
     mkdir -p ${ticket}/sub
     printf 'package main\n\nvar _ = 1\n' > ${ticket}/main.go
   " || fail "could not prepare a Superagent git worktree under ${ticket_root}"
   got="$(in_scratch "${ticket}" env -u TMPDIR "$@" bash -c 'echo "$TMPDIR"')"
-  [[ "${got}" == "${ticket}/.tmp" ]] || fail "TMPDIR in a Ticket worktree under ${ticket_root} is '${got}', expected ${ticket}/.tmp"
+  [[ "${got}" == "${tmp}" ]] || fail "TMPDIR in a Ticket worktree under ${ticket_root} is '${got}', expected ${tmp}"
   got="$(in_scratch "${ticket}/sub" env -u TMPDIR "$@" bash -c 'echo "$TMPDIR"')"
-  [[ "${got}" == "${ticket}/.tmp" ]] || fail "TMPDIR in a Ticket worktree subdirectory under ${ticket_root} is '${got}', expected ${ticket}/.tmp"
-  in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'printf "{}\n" > "$TMPDIR/package.json"' \
-    || fail "could not write to \$TMPDIR in a Ticket worktree under ${ticket_root}"
-  [[ "$(in_scratch "${ticket}" sh -c 'tail -n 1 .tmp/.gitignore')" == '*' ]] \
-    || fail "${ticket}/.tmp/.gitignore was not created with '*'"
+  [[ "${got}" == "${tmp}" ]] || fail "TMPDIR in a Ticket worktree subdirectory under ${ticket_root} is '${got}', expected ${tmp}"
+  got="$(in_scratch "${tmp}" env -u TMPDIR "$@" bash -c 'echo "$TMPDIR"')"
+  [[ "${got}" == "${tmp}" ]] || fail "TMPDIR from inside ${tmp} is '${got}', expected ${tmp}"
+  in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'printf "const = ;\n" > "$TMPDIR/scratch.js"; eslint .' \
+    || fail "eslint . in a Ticket worktree under ${ticket_root} fails on a scratch file"
+  # Control: the same file inside the checkout does fail it. It stays there, so
+  # the git and ocr checks below also cover tools that write to .tmp by name.
+  ! in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'cp "$TMPDIR/scratch.js" .tmp/; eslint .' >/dev/null 2>&1 \
+    || fail "the control scratch file in ${ticket}/.tmp did not fail eslint, so the check above proves nothing"
+  in_scratch "${ticket}" test -e .tmp/scratch.js || fail "${ticket}/.tmp was not created"
+  for got in "${ticket}/.tmp" "${ticket_root}/.tmp"; do
+    [[ "$(in_scratch / tail -n 1 "${got}/.gitignore")" == '*' ]] || fail "${got}/.gitignore was not created with '*'"
+  done
   [[ "$(in_scratch "${ticket}" git status --porcelain --untracked-files=all)" == " M main.go" ]] \
     || fail "git sees scratch files in ${ticket}/.tmp: $(in_scratch "${ticket}" git status --porcelain --untracked-files=all)"
   in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec '
@@ -572,7 +583,10 @@ check_ticket_root() {   # <ticket root> [VAR=value...]: run from a fresh Ticket 
   ' || fail "ocr delegate preview picked up scratch files from ${ticket}/.tmp"
   got="$(in_scratch "${ticket_root}" env -u TMPDIR "$@" bash -c 'echo "[${TMPDIR-}]"')"
   [[ "${got}" == "[]" ]] || fail "cwd ${ticket_root} set TMPDIR to '${got}', expected unset"
-  ! in_scratch / test -e "${ticket_root}/.tmp" || fail "${ticket_root}/.tmp was created"
+  got="$(in_scratch "${ticket_root}/.tmp" env -u TMPDIR "$@" bash -c 'echo "[${TMPDIR-}]"')"
+  [[ "${got}" == "[]" ]] || fail "cwd ${ticket_root}/.tmp set TMPDIR to '${got}', expected unset"
+  got="$(in_scratch / sh -c "ls -A ${ticket_root}/.tmp ${tmp} ${ticket}/.tmp | grep -c '^\.dsh-probe\.'")" || true
+  [[ "${got}" == 0 ]] || fail "BASH_ENV probe files were left under ${ticket_root}"
 }
 in_scratch / mkdir -p /workspace/.superagent-tickets /home/node/.dsh/state/superagent/work /workspace/custom-tickets
 check_ticket_root /workspace/.superagent-tickets
@@ -580,21 +594,29 @@ check_ticket_root /home/node/.dsh/state/superagent/work
 got="$(in_scratch /home/node/.dsh/state/superagent env -u TMPDIR bash -c 'echo "[${TMPDIR-}]"')"
 [[ "${got}" == "[]" ]] || fail "cwd /home/node/.dsh/state/superagent set TMPDIR to '${got}', expected unset"
 check_ticket_root /workspace/custom-tickets DSH_SUPERAGENT_TICKET_ROOT=/workspace/custom-tickets
-# Symlinked .tmp inside a Ticket directory is refused too; and a relocated
-# DSH_HOME under $HOME still resolves to <ticket>/.tmp (not DSH_HOME/.tmp).
+# A symlinked .tmp in a Ticket directory is never written through, a symlinked
+# scratch directory is refused as TMPDIR (<ticket>/.tmp is used instead), and a
+# relocated DSH_HOME under $HOME still counts as a ticket root.
 sa_sym=/workspace/.superagent-tickets/ticket-sym
 sa_sym_target=/workspace/sa-sym-target
 in_scratch / sh -c "mkdir -p ${sa_sym} ${sa_sym_target} && ln -s ${sa_sym_target} ${sa_sym}/.tmp"
 got="$(in_scratch "${sa_sym}" env -u TMPDIR bash -c 'echo "[${TMPDIR-}]"')"
-[[ "${got}" == "[]" ]] || fail "a symlinked .tmp in a Ticket directory was followed: '${got}'"
+[[ "${got}" == "[/workspace/.superagent-tickets/.tmp/ticket-sym]" ]] || fail "with a symlinked .tmp in a Ticket directory, TMPDIR is '${got}'"
 in_scratch / sh -c "test ! -e ${sa_sym_target}/.gitignore" || fail "BASH_ENV wrote .gitignore through a symlinked Ticket .tmp"
+in_scratch / sh -c "mkdir ${sa_sym}-2 && ln -s ${sa_sym_target} /workspace/.superagent-tickets/.tmp/ticket-sym-2"
+got="$(in_scratch "${sa_sym}-2" env -u TMPDIR bash -c 'echo "${TMPDIR-}"')"
+[[ "${got}" == "${sa_sym}-2/.tmp" ]] || fail "with a symlinked Ticket scratch directory, TMPDIR is '${got}', expected ${sa_sym}-2/.tmp"
+# A ticket root equal to $HOME: its directories are ordinary projects.
+got="$(in_scratch "${proj}" env -u TMPDIR DSH_SUPERAGENT_TICKET_ROOT=/workspace bash -c 'echo "$TMPDIR"')"
+[[ "${got}" == "${proj}/.tmp" ]] || fail "with DSH_SUPERAGENT_TICKET_ROOT=\$HOME, TMPDIR is '${got}', expected ${proj}/.tmp"
+! in_scratch / test -e /workspace/.tmp || fail "/workspace/.tmp was created for a ticket root equal to \$HOME"
 sa_reloc_dsh=/workspace/relocated-dsh
 sa_reloc_ticket="${sa_reloc_dsh}/state/superagent/work/ticket-reloc"
 in_scratch / mkdir -p "${sa_reloc_ticket}/sub"
 got="$(in_scratch "${sa_reloc_ticket}/sub" env -u TMPDIR DSH_HOME="${sa_reloc_dsh}" bash -c 'echo "$TMPDIR"')"
-[[ "${got}" == "${sa_reloc_ticket}/.tmp" ]] || fail "with relocated DSH_HOME under \$HOME, TMPDIR is '${got}', expected ${sa_reloc_ticket}/.tmp"
-! in_scratch / test -e "${sa_reloc_dsh}/.tmp" || fail "relocated DSH_HOME under \$HOME got ${sa_reloc_dsh}/.tmp instead of ticket .tmp"
-pass "BASH_ENV: a Ticket worktree under /workspace/.superagent-tickets, \$DSH_HOME/state/superagent/work or DSH_SUPERAGENT_TICKET_ROOT gets its own self-ignoring .tmp (git status and ocr delegate preview clean, roots untouched, symlink refused, relocated DSH_HOME works)"
+[[ "${got}" == "${sa_reloc_dsh}/state/superagent/work/.tmp/ticket-reloc" ]] || fail "with relocated DSH_HOME under \$HOME, TMPDIR is '${got}', expected ${sa_reloc_dsh}/state/superagent/work/.tmp/ticket-reloc"
+! in_scratch / test -e "${sa_reloc_dsh}/.tmp" || fail "relocated DSH_HOME under \$HOME got ${sa_reloc_dsh}/.tmp instead of the ticket's"
+pass "BASH_ENV: a Ticket worktree under /workspace/.superagent-tickets, \$DSH_HOME/state/superagent/work or DSH_SUPERAGENT_TICKET_ROOT gets its own TMPDIR outside its checkout (eslint ., git status and ocr delegate preview clean, symlinks refused, relocated DSH_HOME works)"
 
 # docs/install.md's recipe for users with their own BASH_ENV ("source ours from it",
 # "make your file safe under set -u"), exercised as written: an own file that
@@ -629,7 +651,11 @@ if [[ "${base_variant}" == bwrap ]]; then
   [[ "${got}" == "${proj}/.tmp" ]] || fail "inside a bwrap cage TMPDIR is '${got}', expected ${proj}/.tmp"
   [[ "$(cage "${proj}" 'cat "$TMPDIR/caged"; test ! -e /tmp/gone && echo fresh-tmp')" == $'caged\nfresh-tmp' ]] \
     || fail "a file written to \$TMPDIR in one bwrap cage is not visible in the next"
-  pass "bwrap cage: TMPDIR=<project>/.tmp is writable and survives the next cage (its /tmp does not)"
+  # A caged session in a Ticket directory cannot write the ticket root.
+  sa_caged=/workspace/.superagent-tickets/ticket-1
+  got="$(proj="${sa_caged}" cage "${sa_caged}" 'echo "$TMPDIR"')"
+  [[ "${got}" == "${sa_caged}/.tmp" ]] || fail "in a bwrap cage on a Ticket directory TMPDIR is '${got}', expected ${sa_caged}/.tmp"
+  pass "bwrap cage: TMPDIR=<project>/.tmp (also for a Ticket) is writable and survives the next cage (its /tmp does not)"
 
   # OCR delegate mode inside the agent's cage: read-only / (HOME=/workspace is
   # therefore read-only), a fresh /tmp, only the project writable. It writes
