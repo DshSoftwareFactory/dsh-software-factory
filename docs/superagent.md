@@ -280,9 +280,12 @@ checkout's. `DSH_SUPERAGENT_TICKET_ROOT` (an absolute path) or the seed file's
 the plugin's default. With `DSH_SUPERAGENT_REPO_DIR=/workspace` the root lies
 inside the checkout: add `.superagent-tickets/` to its `.git/info/exclude`.
 
-An Executor's shell gets `TMPDIR=<ticket>/.tmp`, which ignores itself for git,
-when its Ticket lives under one of the roots above: the seeded one, the
-plugin's default, or `DSH_SUPERAGENT_TICKET_ROOT`. A root set only in the
+An Executor's shell gets `TMPDIR=<ticket root>/.tmp/<ticket>`, outside the
+checkout so that repo-wide linters such as `eslint .` do not scan scratch
+files, when its Ticket lives under one of the roots above: the seeded one, the
+plugin's default, or `DSH_SUPERAGENT_TICKET_ROOT`. Nothing deletes it with the
+Ticket's worktree: remove both together. A sandboxed Session opened in a
+Ticket's directory cannot write there and gets `<ticket>/.tmp`. A root set only in the
 panel or in the seed file's `executor.directory` is not recognized (#375):
 Tickets there may share one `.tmp` or get no `TMPDIR` at all.
 
@@ -613,7 +616,8 @@ Run the commands from the stack's checkout, with its `COMPOSE_FILE` (see
    `docker compose -p dsh-superagent exec deepseek-harness git -C /workspace/<repo> worktree list`,
    then `… git -C /workspace/<repo> worktree remove <path>` for each path under
    `/home/node/.dsh/state/superagent/work` (`--force` for one holding changes
-   you no longer need; their `agent/*` branches stay).
+   you no longer need; their `agent/*` branches stay). Their scratch files, if
+   any, are in `/home/node/.dsh/state/superagent/work/.tmp`: delete it too.
 6. Verify from a new Ticket's directory, or from any directory under the new
    root: `docker run --rm -v "$PWD:$PWD" -w "$PWD" alpine:3 ls` lists its
    files.
