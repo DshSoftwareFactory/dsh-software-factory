@@ -188,15 +188,15 @@ Both overlays share the same Harness-side configuration, TLS setup, and
      extensions (`arm64`), **or**
    - A VM with **nested virtualization enabled** and a `host-passthrough` CPU
      model with **`migratable='on'`** (expect slower inner builds than bare
-     metal). Do not set `migratable='off'`: it passes guest CPU features to
-     QEMU that QEMU does not know, including shadow stacks (CET). Linux then
-     sees `CET_SS` enabled without the `IA32_XSS` state it needs to switch
-     shadow stacks between processes, and the guest kernel can panic while
-     idle (issue #421). With `migratable='on'`, `CET_SS` is hidden and the VM
-     stays stable. Also set `kernel.panic = 10` (and optionally
-     `kernel.panic_on_oops = 1`) in the guest, for example in
-     `/etc/sysctl.d/90-panic.conf`, so a panicked VM reboots instead of
-     hanging.
+     metal). Do not set `migratable='off'`: it exposes host CPU features to the
+     VM that QEMU does not know. In one report (issue #421, AMD Ryzen AI 9 HX
+     PRO 370, Unraid 7.3.5 / QEMU 10.2.3, Ubuntu 26.04 VM), `migratable='off'`
+     enabled shadow stacks (CET): Linux saw `CET_SS` enabled without the
+     `IA32_XSS` state it needs to switch shadow stacks between processes, and
+     the VM's kernel panicked while idle. With `migratable='on'`, `CET_SS` was
+     hidden and the VM ran without a kernel fault. Set `kernel.panic = 10` in
+     the VM (for example in `/etc/sysctl.d/90-panic.conf`) so a panicked VM
+     reboots instead of hanging. This was not tested on other CPUs or hosts.
 2. **`amd64` or `arm64` architecture.**
 3. **Docker CE ≥ 26** on the host, with Docker Compose v2.
 4. **`zstd` and `jq`** (to unpack `kata-static` and update
@@ -219,12 +219,13 @@ management and `systemd`).
   CPU mode `host-passthrough` with **`migratable='on'`**, install Docker CE +
   Kata Containers inside the VM, and run the compose stack there. Expect
   noticeably slower inner container builds under nested virtualization compared
-  to bare metal. Keep `migratable='on'`: with `migratable='off'`, the guest
+  to bare metal. Keep `migratable='on'`: with `migratable='off'`, the VM's
   kernel can panic while idle because of the unsupported shadow-stack (CET)
-  state (see [Host prerequisites](#host-prerequisites)). Set
-  `kernel.panic = 10` in the guest so a panic reboots the VM instead of
+  state (see [Host prerequisites](#host-prerequisites); reported on one CPU and
+  host only). Set `kernel.panic = 10` in the VM so a panic reboots it instead of
   hanging.
-- **A working VM example:** [host/create-vm.sh](https://github.com/louisremi/dsh-software-factory-superagent-config/blob/main/host/create-vm.sh)
+- **A working VM example:** Unraid has no tool to build a cloud-init ISO.
+  [host/create-vm.sh](https://github.com/louisremi/dsh-software-factory-superagent-config/blob/main/host/create-vm.sh)
   creates the libvirt VM on the Unraid host (Ubuntu 26.04 cloud image + a
   cloud-init ISO built in an Alpine container, `migratable='on'` and
   autostart), and
@@ -507,13 +508,12 @@ The Harness keeps its own network and ports, so
 
 - **`/dev/kvm: no such file or directory` or QEMU fails to start:** check that
   hardware virtualization (VT-x / AMD-V) is enabled in BIOS/UEFI, or nested
-  virtualization + `host-passthrough` with `migratable='on'` is enabled on
-  your VM host.
-- **The VM's guest kernel panics while idle:** check that its CPU definition
+  virtualization + `host-passthrough` is enabled on your VM host.
+- **The VM running the stack panics while idle:** check that its CPU definition
   uses `migratable='on'`, not `migratable='off'` (see
-  [Host prerequisites](#host-prerequisites)); the panic usually comes from
-  shadow-stack (CET) state the guest cannot switch. Set `kernel.panic = 10`
-  in the guest so it reboots itself instead of hanging.
+  [Host prerequisites](#host-prerequisites)); in the reported case the panic
+  came from shadow-stack (CET) state the VM's kernel could not switch. Set
+  `kernel.panic = 10` in that VM so it reboots itself instead of hanging.
 - **`unknown or invalid runtime name: kata`:** check `/etc/docker/daemon.json`
   and run `sudo systemctl restart docker`. Confirm `kata` appears in
   `docker info --format '{{json .Runtimes}}'`.
