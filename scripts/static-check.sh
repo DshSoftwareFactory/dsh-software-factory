@@ -1144,7 +1144,7 @@ harness_networks_dump() {  # normalized deepseek-harness.networks of a compose f
       else
         ($s.networks) as $n
         | if ($n | kind) == "seq" then
-            "replace\n" + ($n | map("entry\t" + . + "\t") | join("\n"))
+            (if ($n | tag) == "!override" then "replace\n" else "merge\n" end) + ($n | map("entry\t" + . + "\t") | join("\n"))
           elif ($n | kind) != "map" then "absent"
           elif ($n | tag) == "!override" then
             "replace\n" + ($n | to_entries | map("entry\t" + .key + "\t" + ((((.value // {}) | .interface_name) // "") | tostring)) | join("\n"))
@@ -1155,8 +1155,8 @@ harness_networks_dump() {  # normalized deepseek-harness.networks of a compose f
   ' "$1"
 }
 apply_harness_networks() {  # apply_harness_networks <compose file> <state tsv>
-  # Runs the networks merge this ticket's examples need: !override and sequence
-  # forms replace the base service networks; a plain mapping merges per entry.
+  # Runs the networks merge this ticket's examples need: an !override mapping or
+  # sequence replaces the base service networks; anything else merges per entry.
   local file="$1" state="$2" dump op rc=0
   dump="$(mktemp "${TMPDIR:-/tmp}/harness-networks.XXXXXX")" || return 1
   if ! harness_networks_dump "$file" > "$dump"; then
@@ -1203,9 +1203,9 @@ apply_harness_networks() {  # apply_harness_networks <compose file> <state tsv>
 browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compose files...>
   local label="$1" overlay="$2" f
   shift 2
-  local tmp base effective primary relay rc=0 name iface primary_iface=""
-  local -a primaries=()
-  local -A seen=()
+  local tmp base effective primary relay rc=0 name iface primary_iface="" primary_present=0
+  local -a primaries=() browser_nets=()
+  local -A seen=() iface_of=()
   tmp="$(mktemp -d)"
   base="${tmp}/base.tsv"; : > "${base}"
   for f in "$@"; do
@@ -1215,10 +1215,13 @@ browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compo
       return 1
     fi
   done
-  # A service with no explicit networks in the base files joins Compose's
-  # implicit default network.
-  if [[ ! -s "${base}" ]]; then printf 'default\t\n' > "${base}"; fi
-  mapfile -t primaries < <(cut -f1 "${base}" | sort -u)
+  # Without the sidecar overlay, a service with no explicit networks in the base
+  # files would join Compose's implicit default network.
+  if [[ -s "${base}" ]]; then
+    mapfile -t primaries < <(cut -f1 "${base}" | sort -u)
+  else
+    primaries=("default")
+  fi
   if [[ ${#primaries[@]} -ne 1 ]]; then
     echo "  ${label}: expected exactly one primary network from the base compose files, got: ${primaries[*]:-none}" >&2
     rm -rf "${tmp}"
@@ -1231,8 +1234,16 @@ browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compo
     echo "  ${label}: failed to read networks from ${overlay}" >&2
     return 1
   fi
+  # Compose adds the implicit default network only when the service has no
+  # networks at all after all files are merged.
+  if [[ ! -s "${effective}" ]]; then printf 'default\t\n' > "${effective}"; fi
   while IFS=$'\t' read -r name iface; do
     [[ -n "${name}" ]] || continue
+    iface_of["${name}"]="${iface}"
+    if [[ "${name}" == "${primary}" ]]; then
+      primary_present=1
+      primary_iface="${iface}"
+    fi
     if [[ -z "${iface}" ]]; then
       echo "  ${label}: deepseek-harness network '${name}' has no interface_name" >&2
       rc=1
@@ -1248,10 +1259,34 @@ browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compo
     else
       seen["${iface}"]="${name}"
     fi
-    if [[ "${name}" == "${primary}" ]]; then primary_iface="${iface}"; fi
   done < "${effective}"
-  if [[ -z "${primary_iface}" ]]; then
-    echo "  ${label}: primary network '${primary}' has no interface_name in the merged configuration" >&2
+  if (( ! primary_present )); then
+    echo "  ${label}: primary network '${primary}' is missing from the merged configuration" >&2
+    rc=1
+  fi
+  # The sidecar service must sit on its own non-primary network(s), each also
+  # attached to deepseek-harness (where they have an interface_name above).
+  mapfile -t browser_nets < <(yq -r '
+    .services.browser.networks as $n
+    | if ($n | kind) == "seq" then $n | map(tostring) | join("\n")
+      elif ($n | kind) == "map" then $n | keys | map(tostring) | join("\n")
+      else "" end
+  ' "${overlay}")
+  local browser_net browser_count=0
+  for browser_net in "${browser_nets[@]}"; do
+    [[ -n "${browser_net}" ]] || continue
+    browser_count=$((browser_count + 1))
+    if [[ -z "${iface_of["${browser_net}"]+x}" ]]; then
+      echo "  ${label}: browser sidecar network '${browser_net}' is not attached to deepseek-harness" >&2
+      rc=1
+    fi
+    if [[ "${browser_net}" == "${primary}" ]]; then
+      echo "  ${label}: browser sidecar shares the primary network '${primary}'" >&2
+      rc=1
+    fi
+  done
+  if (( browser_count == 0 )); then
+    echo "  ${label}: the browser service declares no network" >&2
     rc=1
   fi
   relay="$(yq -r '.services["deepseek-harness"].environment.DSH_WEB_RELAY_INTERFACE // ""' "${overlay}")"
@@ -1284,7 +1319,11 @@ browser_sidecar_examples() {
     rm -rf "${tmp}"
     return 1
   fi
-  mapfile -t primaries < <(cut -f1 "${base}" | sort -u)
+  if [[ -s "${base}" ]]; then
+    mapfile -t primaries < <(cut -f1 "${base}" | sort -u)
+  else
+    primaries=("default")
+  fi
   if [[ ${#primaries[@]} -ne 1 ]]; then
     echo "  Kitesurf + egress overlay: expected exactly one primary network from compose.superagent-egress.yaml, got: ${primaries[*]:-none}" >&2
     rm -rf "${tmp}"
@@ -1314,7 +1353,7 @@ browser_sidecar_examples() {
   return "${rc}"
 }
 if command -v yq >/dev/null 2>&1; then
-  check "browser-sidecar examples: every deepseek-harness network has a distinct non-eth* interface_name and the relay interface matches the primary network" browser_sidecar_examples
+  check "browser-sidecar examples: every deepseek-harness network has a distinct non-eth* interface_name, the relay interface matches the primary network, and the browser sidecar stays on its own attached network" browser_sidecar_examples
 else
   skip_or_strict "yq not installed (browser-sidecar example checks)"
 fi
