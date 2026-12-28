@@ -1129,11 +1129,19 @@ step "browser-sidecar examples (docs/superagent.md)"
 doc_yaml_example() {  # doc_yaml_example <heading regex> <out file> [doc file]
   local doc="${3:-docs/superagent.md}"
   if ! awk -v heading="$1" '
-    !seen && $0 ~ heading { seen = 1; next }
-    seen && !inblock && /^#+ / { exit }
-    seen && !inblock && /^```yaml[[:space:]]*$/ { inblock = 1; next }
-    inblock && /^```[[:space:]]*$/ { exit }
-    inblock { print }
+    !seen { if ($0 ~ heading) seen = 1; next }
+    inblock {
+      if ($0 ~ /^```[[:space:]]*$/) exit
+      print
+      next
+    }
+    fence {
+      if ($0 ~ /^```/) fence = 0
+      next
+    }
+    /^```yaml[[:space:]]*$/ { inblock = 1; next }
+    /^```/ { fence = 1; next }
+    /^#+ / { exit }
   ' "${doc}" > "$2"; then
     echo "  could not read the yaml example after heading '${1}' from ${doc}" >&2
     return 1
@@ -1403,6 +1411,26 @@ MD
     echo "  doc_yaml_example did not stop at the heading's section" >&2
     rc=1
   fi
+  cat > "${tmp}/fenced.md" <<'MD'
+## Example: Fixture
+```bash
+# a comment inside another fenced block
+echo hi
+```
+
+```yaml
+services:
+  deepseek-harness:
+    nets: good
+```
+MD
+  if ! doc_yaml_example '^## Example: Fixture' "${tmp}/fenced.yaml" "${tmp}/fenced.md"; then
+    echo "  doc_yaml_example failed after an earlier non-yaml fence" >&2
+    rc=1
+  elif ! grep -qF 'nets: good' "${tmp}/fenced.yaml"; then
+    echo "  doc_yaml_example skipped the yaml example after a non-yaml fence" >&2
+    rc=1
+  fi
   cat > "${tmp}/missing.md" <<'MD'
 ## Example: Fixture
 Prose without a yaml fence.
@@ -1565,10 +1593,27 @@ services:
 networks:
   sidecar:
 YAML
+  cat > "${tmp}/bad-no-browser-net.yaml" <<'YAML'
+services:
+  browser:
+    image: browser
+  deepseek-harness:
+    environment:
+      DSH_WEB_RELAY_INTERFACE: web0
+    networks:
+      default:
+        interface_name: web0
+      sidecar:
+        interface_name: browser0
+networks:
+  sidecar:
+YAML
   sed 's/DSH_WEB_RELAY_INTERFACE: web0/DSH_WEB_RELAY_INTERFACE: browser0/' "${tmp}/overlay.yaml" > "${tmp}/bad-relay.yaml"
   sed 's/        interface_name: browser0/        interface_name: web0/' "${tmp}/overlay.yaml" > "${tmp}/bad-dup-iface.yaml"
   sed '/        interface_name: browser0/d' "${tmp}/overlay.yaml" > "${tmp}/bad-no-iface.yaml"
+  sed 's/interface_name: web0/interface_name: eth0/' "${tmp}/overlay.yaml" > "${tmp}/bad-eth-iface.yaml"
   sed 's/      - sidecar/      - default/' "${tmp}/overlay.yaml" > "${tmp}/bad-browser-primary.yaml"
+  sed 's/      - sidecar/      - unattached/' "${tmp}/overlay.yaml" > "${tmp}/bad-browser-unattached.yaml"
 
   if ! browser_sidecar_combo "fixture" "${tmp}/overlay.yaml" "${tmp}/base.yaml" >/dev/null 2>&1; then
     echo "  a valid sidecar example fixture should pass" >&2; rc=1
@@ -1579,8 +1624,11 @@ YAML
   if ! browser_sidecar_combo "fixture" "${tmp}/overlay-no-env.yaml" "${tmp}/base-relay.yaml" >/dev/null 2>&1; then
     echo "  an inherited relay interface fixture should pass" >&2; rc=1
   fi
+  if browser_sidecar_combo "fixture" "${tmp}/overlay-no-env.yaml" "${tmp}/base.yaml" >/dev/null 2>&1; then
+    echo "  regressed fixture without any relay interface should fail" >&2; rc=1
+  fi
   local bad
-  for bad in bad-relay bad-dup-iface bad-no-iface bad-browser-primary bad-override; do
+  for bad in bad-relay bad-dup-iface bad-no-iface bad-browser-primary bad-override bad-eth-iface bad-browser-unattached bad-no-browser-net; do
     if browser_sidecar_combo "fixture" "${tmp}/${bad}.yaml" "${tmp}/base.yaml" >/dev/null 2>&1; then
       echo "  regressed fixture ${bad}.yaml should fail" >&2; rc=1
     fi
