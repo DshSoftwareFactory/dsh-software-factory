@@ -51,8 +51,8 @@ ARG VARIANT=default
 # codeload tarball of that commit: `python3 scripts/refresh-checksums.py
 # --tool dsh-superagent` recomputes it (Renovate runs it on every bump).
 # renovate-git-refs: depName=dsh-superagent packageName=https://github.com/DshSoftwareFactory/dsh-superagent-prototype branch=augmented
-ARG SUPERAGENT_REVISION=3b35062b632f1d56a43dff69575ae16f380bcc0d
-ARG SUPERAGENT_SHA256=e9f8a67ab153e8725d45aac195a7862ce87cb18795db0cbe1f572a63e87d4e8e
+ARG SUPERAGENT_REVISION=3f44c3aa8cbecd916b3f542d973380dcee71cf1d
+ARG SUPERAGENT_SHA256=71a338768d774322ec59dd8ab9533a09b3b1f694876e7719a3acf664bfb77b18
 # Where the superagent variant puts the plugin and its defaults (defaults.json,
 # source.txt); scripts/augmented-entrypoint, smoke.sh and write-manifest.sh
 # name the same paths.
