@@ -1115,6 +1115,210 @@ else
   skip_or_strict "docker compose not installed (overlay merge check)"
 fi
 
+step "browser-sidecar examples (docs/superagent.md)"
+# The examples live only in docs/superagent.md, so extract them from there and
+# check the documented combinations (Kitesurf, Kitesurf + egress overlay,
+# Chromium + egress overlay) layered on the real compose files: every
+# deepseek-harness network needs an explicit interface_name outside Docker's
+# auto-generated eth* range (and no two networks may share one), and
+# DSH_WEB_RELAY_INTERFACE must name the primary network's interface. This is
+# issue #441's cheaper alternative: no Docker daemon, deterministic, though it
+# cannot catch a change in Docker's or Compose's own behaviour.
+doc_yaml_example() {  # doc_yaml_example <heading regex> <out file>
+  awk -v heading="$1" '
+    !seen && $0 ~ heading { seen = 1; next }
+    seen && !inblock && /^```yaml[[:space:]]*$/ { inblock = 1; next }
+    inblock && /^```[[:space:]]*$/ { exit }
+    inblock { print }
+  ' docs/superagent.md > "$2"
+  if [[ ! -s "$2" ]]; then
+    echo "  no fenced yaml example after a heading matching '${1}' in docs/superagent.md" >&2
+    return 1
+  fi
+}
+harness_networks_dump() {  # normalized deepseek-harness.networks of a compose file
+  yq -r '
+    .services["deepseek-harness"] as $s
+    | if ($s | kind) != "map" then "absent"
+      elif ($s | has("networks") | not) then "absent"
+      else
+        ($s.networks) as $n
+        | if ($n | kind) == "seq" then
+            "replace\n" + ($n | map("entry\t" + . + "\t") | join("\n"))
+          elif ($n | kind) != "map" then "absent"
+          elif ($n | tag) == "!override" then
+            "replace\n" + ($n | to_entries | map("entry\t" + .key + "\t" + ((((.value // {}) | .interface_name) // "") | tostring)) | join("\n"))
+          else
+            "merge\n" + ($n | to_entries | map("entry\t" + .key + "\t" + ((((.value // {}) | .interface_name) // "") | tostring)) | join("\n"))
+          end
+      end
+  ' "$1"
+}
+apply_harness_networks() {  # apply_harness_networks <compose file> <state tsv>
+  # Runs the networks merge this ticket's examples need: !override and sequence
+  # forms replace the base service networks; a plain mapping merges per entry.
+  local file="$1" state="$2" dump op rc=0
+  dump="$(mktemp "${TMPDIR:-/tmp}/harness-networks.XXXXXX")" || return 1
+  if ! harness_networks_dump "$file" > "$dump"; then
+    echo "  cannot read deepseek-harness networks from ${file}" >&2
+    rm -f "$dump"
+    return 1
+  fi
+  op="$(head -n 1 "$dump")"
+  case "${op}" in
+    absent) ;;
+    replace)
+      tail -n +2 "$dump" | awk -F '\t' '
+        $1 == "entry" {
+          if (!($2 in seen)) { seen[$2] = 1; order[++n] = $2 }
+          iface[$2] = $3
+        }
+        END { for (i = 1; i <= n; i++) print order[i] "\t" iface[order[i]] }
+      ' > "${state}.new" || rc=1
+      if (( rc == 0 )); then mv "${state}.new" "${state}" || rc=1; fi
+      ;;
+    merge)
+      awk -F '\t' -v state="${state}" '
+        FILENAME == state && NF {
+          if (!($1 in seen)) { seen[$1] = 1; order[++n] = $1 }
+          iface[$1] = $2
+          next
+        }
+        $1 == "entry" {
+          if (!($2 in seen)) { seen[$2] = 1; order[++n] = $2 }
+          if ($3 != "" || !($2 in iface)) iface[$2] = $3
+        }
+        END { for (i = 1; i <= n; i++) print order[i] "\t" iface[order[i]] }
+      ' "$state" <(tail -n +2 "$dump") > "${state}.new" || rc=1
+      if (( rc == 0 )); then mv "${state}.new" "${state}" || rc=1; fi
+      ;;
+    *)
+      echo "  unexpected networks dump header '${op}' from ${file}" >&2
+      rc=1
+      ;;
+  esac
+  rm -f "$dump" "${state}.new"
+  return "${rc}"
+}
+browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compose files...>
+  local label="$1" overlay="$2" f
+  shift 2
+  local tmp base effective primary relay rc=0 name iface primary_iface=""
+  local -a primaries=()
+  local -A seen=()
+  tmp="$(mktemp -d)"
+  base="${tmp}/base.tsv"; : > "${base}"
+  for f in "$@"; do
+    if ! apply_harness_networks "$f" "${base}"; then
+      rm -rf "${tmp}"
+      echo "  ${label}: failed to read networks from ${f}" >&2
+      return 1
+    fi
+  done
+  # A service with no explicit networks in the base files joins Compose's
+  # implicit default network.
+  if [[ ! -s "${base}" ]]; then printf 'default\t\n' > "${base}"; fi
+  mapfile -t primaries < <(cut -f1 "${base}" | sort -u)
+  if [[ ${#primaries[@]} -ne 1 ]]; then
+    echo "  ${label}: expected exactly one primary network from the base compose files, got: ${primaries[*]:-none}" >&2
+    rm -rf "${tmp}"
+    return 1
+  fi
+  primary="${primaries[0]}"
+  effective="${tmp}/effective.tsv"; cp "${base}" "${effective}"
+  if ! apply_harness_networks "$overlay" "${effective}"; then
+    rm -rf "${tmp}"
+    echo "  ${label}: failed to read networks from ${overlay}" >&2
+    return 1
+  fi
+  while IFS=$'\t' read -r name iface; do
+    [[ -n "${name}" ]] || continue
+    if [[ -z "${iface}" ]]; then
+      echo "  ${label}: deepseek-harness network '${name}' has no interface_name" >&2
+      rc=1
+      continue
+    fi
+    if [[ "${iface}" =~ ^eth[0-9]+$ ]]; then
+      echo "  ${label}: interface_name '${iface}' on '${name}' is in Docker's auto-generated eth* range" >&2
+      rc=1
+    fi
+    if [[ -n "${seen["${iface}"]:-}" ]]; then
+      echo "  ${label}: interface_name '${iface}' is used by both '${seen["${iface}"]}' and '${name}'" >&2
+      rc=1
+    else
+      seen["${iface}"]="${name}"
+    fi
+    if [[ "${name}" == "${primary}" ]]; then primary_iface="${iface}"; fi
+  done < "${effective}"
+  if [[ -z "${primary_iface}" ]]; then
+    echo "  ${label}: primary network '${primary}' has no interface_name in the merged configuration" >&2
+    rc=1
+  fi
+  relay="$(yq -r '.services["deepseek-harness"].environment.DSH_WEB_RELAY_INTERFACE // ""' "${overlay}")"
+  if [[ -z "${relay}" ]]; then
+    echo "  ${label}: the example sets no DSH_WEB_RELAY_INTERFACE" >&2
+    rc=1
+  elif [[ -n "${primary_iface}" && "${relay}" != "${primary_iface}" ]]; then
+    echo "  ${label}: DSH_WEB_RELAY_INTERFACE '${relay}' does not match primary network '${primary}' interface_name '${primary_iface}'" >&2
+    rc=1
+  fi
+  rm -rf "${tmp}"
+  return "${rc}"
+}
+browser_sidecar_examples() {
+  local tmp rc=0 base primary_name
+  local -a primaries=()
+  tmp="$(mktemp -d)"
+  if ! doc_yaml_example '^### Example: Kitesurf sidecar' "${tmp}/kitesurf.yaml" \
+    || ! doc_yaml_example '^### Alternative: Chromium headless-shell' "${tmp}/chromium.yaml"; then
+    rm -rf "${tmp}"
+    return 1
+  fi
+  # Kitesurf + egress overlay follows the example's prose: replace `default:`
+  # under deepseek-harness.networks with the egress overlay's primary network
+  # and drop the no-effect gw_priority (an internal network has no gateway).
+  base="${tmp}/egress-base.tsv"; : > "${base}"
+  if ! apply_harness_networks compose.yaml "${base}" \
+    || ! apply_harness_networks compose.superagent.yaml "${base}" \
+    || ! apply_harness_networks compose.superagent-egress.yaml "${base}"; then
+    rm -rf "${tmp}"
+    return 1
+  fi
+  mapfile -t primaries < <(cut -f1 "${base}" | sort -u)
+  if [[ ${#primaries[@]} -ne 1 ]]; then
+    echo "  Kitesurf + egress overlay: expected exactly one primary network from compose.superagent-egress.yaml, got: ${primaries[*]:-none}" >&2
+    rm -rf "${tmp}"
+    return 1
+  fi
+  primary_name="${primaries[0]}"
+  if [[ "$(yq -r '.services["deepseek-harness"].networks.default | tag' "${tmp}/kitesurf.yaml")" != '!!map' ]]; then
+    echo "  Kitesurf example has no mapping under deepseek-harness.networks.default" >&2
+    rm -rf "${tmp}"
+    return 1
+  fi
+  if ! PRIMARY_NETWORK="${primary_name}" yq '
+    .services["deepseek-harness"].networks as $n
+    | ($n["default"] | del(.gw_priority)) as $pcfg
+    | .services["deepseek-harness"].networks = (($n | del(."default")) | .[strenv(PRIMARY_NETWORK)] = $pcfg)
+  ' "${tmp}/kitesurf.yaml" > "${tmp}/kitesurf-egress.yaml"; then
+    rm -rf "${tmp}"
+    return 1
+  fi
+  browser_sidecar_combo "Kitesurf" "${tmp}/kitesurf.yaml" \
+    compose.yaml compose.superagent.yaml || rc=1
+  browser_sidecar_combo "Kitesurf + egress overlay" "${tmp}/kitesurf-egress.yaml" \
+    compose.yaml compose.superagent.yaml compose.superagent-egress.yaml || rc=1
+  browser_sidecar_combo "Chromium + egress overlay" "${tmp}/chromium.yaml" \
+    compose.yaml compose.superagent.yaml compose.superagent-egress.yaml || rc=1
+  rm -rf "${tmp}"
+  return "${rc}"
+}
+if command -v yq >/dev/null 2>&1; then
+  check "browser-sidecar examples: every deepseek-harness network has a distinct non-eth* interface_name and the relay interface matches the primary network" browser_sidecar_examples
+else
+  skip_or_strict "yq not installed (browser-sidecar example checks)"
+fi
+
 step "CI build trigger covers the image's inputs"
 ci_trigger_covers_copies() {
   # ci.yml builds the image only when a changed file matches its pattern:
