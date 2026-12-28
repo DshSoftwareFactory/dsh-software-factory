@@ -1151,38 +1151,35 @@ doc_yaml_example() {  # doc_yaml_example <heading regex> <out file> [doc file]
     return 1
   fi
 }
+# Kept portable across yq v4 releases: `if` needs v4.54.1, so branch in bash,
+# and v4.47 does not expand "\t" in a string, so use @tsv.
 harness_networks_dump() {  # normalized deepseek-harness.networks of a compose file
-  yq -r '
-    .services["deepseek-harness"] as $s
-    | if ($s | kind) != "map" then "absent"
-      elif ($s | has("networks") | not) then "absent"
-      else
-        ($s.networks) as $n
-        | if ($n | kind) == "seq" then
-            (if ($n | tag) == "!override" then "replace\n" else "merge\n" end) + ($n | map("entry\t" + . + "\t") | join("\n"))
-          elif ($n | kind) != "map" then "absent"
-          elif ($n | tag) == "!override" then
-            "replace\n" + ($n | to_entries | map("entry\t" + .key + "\t" + ((((.value // {}) | .interface_name) // "") | tostring)) | join("\n"))
-          else
-            "merge\n" + ($n | to_entries | map("entry\t" + .key + "\t" + ((((.value // {}) | .interface_name) // "") | tostring)) | join("\n"))
-          end
-      end
-  ' "$1"
+  local q='.services["deepseek-harness"].networks' kind tag
+  kind="$(yq "${q} | kind" "$1")" && tag="$(yq "${q} | tag" "$1")" || return 1
+  case "${kind}" in
+    seq | map) ;;
+    *) echo absent; return 0 ;;
+  esac
+  if [[ "${tag}" == '!override' ]]; then echo replace; else echo merge; fi
+  if [[ "${kind}" == seq ]]; then
+    yq -r "${q}"' | .[] | ["entry", ., ""] | @tsv' "$1"
+  else
+    yq -r "${q}"' | to_entries | .[] | ["entry", .key, .value.interface_name // ""] | @tsv' "$1"
+  fi
 }
 harness_relay_dump() {  # DSH_WEB_RELAY_INTERFACE of deepseek-harness: "set\t<value>" or "absent"
-  yq -r '
-    .services["deepseek-harness"].environment as $e
-    | if ($e | kind) == "map" then
-        (if ($e | has("DSH_WEB_RELAY_INTERFACE"))
-          then "set\t" + (($e.DSH_WEB_RELAY_INTERFACE // "") | tostring)
-          else "absent" end)
-      elif ($e | kind) == "seq" then
-        ($e | map(select(tostring | test("^DSH_WEB_RELAY_INTERFACE=")))
-          | if length > 0
-            then "set\t" + (.[-1] | tostring | sub("^DSH_WEB_RELAY_INTERFACE="; ""))
-            else "absent" end)
-      else "absent" end
-  ' "$1"
+  local q='.services["deepseek-harness"].environment' kind out=""
+  kind="$(yq "${q} | kind" "$1")" || return 1
+  case "${kind}" in
+    map)
+      out="$(yq -r "${q}"' | to_entries | .[] | select(.key == "DSH_WEB_RELAY_INTERFACE") | ["set", .value // ""] | @tsv' "$1")" || return 1
+      ;;
+    seq)
+      out="$(yq -r "${q}"' | .[] | select(test("^DSH_WEB_RELAY_INTERFACE=")) | ["set", sub("^DSH_WEB_RELAY_INTERFACE="; "")] | @tsv' "$1")" || return 1
+      out="${out##*$'\n'}"
+      ;;
+  esac
+  printf '%s\n' "${out:-absent}"
 }
 apply_harness_networks() {  # apply_harness_networks <compose file> <state tsv>
   # Runs the networks merge this ticket's examples need: an !override mapping or
@@ -1306,12 +1303,10 @@ browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compo
   fi
   # The sidecar service must sit on its own non-primary network(s), each also
   # attached to deepseek-harness (where they have an interface_name above).
-  mapfile -t browser_nets < <(yq -r '
-    .services.browser.networks as $n
-    | if ($n | kind) == "seq" then $n | map(tostring) | join("\n")
-      elif ($n | kind) == "map" then $n | keys | map(tostring) | join("\n")
-      else "" end
-  ' "${overlay}")
+  case "$(yq '.services.browser.networks | kind' "${overlay}")" in
+    seq) mapfile -t browser_nets < <(yq -r '.services.browser.networks | .[]' "${overlay}") ;;
+    map) mapfile -t browser_nets < <(yq -r '.services.browser.networks | keys | .[]' "${overlay}") ;;
+  esac
   for browser_net in "${browser_nets[@]}"; do
     [[ -n "${browser_net}" ]] || continue
     browser_count=$((browser_count + 1))
@@ -1348,6 +1343,38 @@ browser_sidecar_combo() {  # browser_sidecar_combo <label> <overlay> <base compo
   rm -rf "${tmp}"
   return "${rc}"
 }
+harness_networks_internal() {  # harness_networks_internal <label> <compose files, in order...>
+  # Every network deepseek-harness ends up on must be `internal: true` once the
+  # files are merged: any other one is a route out that bypasses Squid.
+  local label="$1" state f name internal v rc=0
+  local -a names=()
+  shift
+  state="$(mktemp "${TMPDIR:-/tmp}/harness-internal.XXXXXX")" || return 1
+  for f in "$@"; do
+    if ! apply_harness_networks "$f" "${state}"; then
+      rm -f "${state}"
+      return 1
+    fi
+  done
+  mapfile -t names < <(cut -f1 "${state}")
+  rm -f "${state}"
+  if (( ${#names[@]} == 0 )); then names=("default"); fi
+  for name in "${names[@]}"; do
+    internal=""
+    for f in "$@"; do
+      if ! v="$(NETWORK="${name}" yq '.networks[strenv(NETWORK)].internal' "$f")"; then
+        echo "  ${label}: failed to read network '${name}' from ${f}" >&2
+        return 1
+      fi
+      if [[ "${v}" != null ]]; then internal="${v}"; fi
+    done
+    if [[ "${internal}" != true ]]; then
+      echo "  ${label}: deepseek-harness network '${name}' is not 'internal: true', so it bypasses the egress proxy" >&2
+      rc=1
+    fi
+  done
+  return "${rc}"
+}
 browser_sidecar_examples() {
   local tmp rc=0 base primary_name
   local -a base_files=(compose.yaml compose.superagent.yaml)
@@ -1372,9 +1399,8 @@ browser_sidecar_examples() {
     return 1
   fi
   if ! PRIMARY_NETWORK="${primary_name}" yq '
-    .services["deepseek-harness"].networks as $n
-    | ($n["default"] | del(.gw_priority)) as $pcfg
-    | .services["deepseek-harness"].networks = (($n | del(."default")) | .[strenv(PRIMARY_NETWORK)] = $pcfg)
+    del(.services["deepseek-harness"].networks.default.gw_priority)
+    | (.services["deepseek-harness"].networks | .[] | select(key == "default") | key) = strenv(PRIMARY_NETWORK)
   ' "${tmp}/kitesurf.yaml" > "${tmp}/kitesurf-egress.yaml"; then
     rm -rf "${tmp}"
     return 1
@@ -1382,6 +1408,9 @@ browser_sidecar_examples() {
   browser_sidecar_combo "Kitesurf" "${tmp}/kitesurf.yaml" "${base_files[@]}" || rc=1
   browser_sidecar_combo "Kitesurf + egress overlay" "${tmp}/kitesurf-egress.yaml" "${egress_files[@]}" || rc=1
   browser_sidecar_combo "Chromium + egress overlay" "${tmp}/chromium.yaml" "${egress_files[@]}" || rc=1
+  # Not for Kitesurf: it cannot use the proxy, so its network has a route out
+  # (the guide says to filter it at the host firewall).
+  harness_networks_internal "Chromium + egress overlay" "${egress_files[@]}" "${tmp}/chromium.yaml" || rc=1
   rm -rf "${tmp}"
   return "${rc}"
 }
@@ -1633,11 +1662,49 @@ YAML
       echo "  regressed fixture ${bad}.yaml should fail" >&2; rc=1
     fi
   done
+
+  # harness_networks_internal: isolation is judged on the merged files.
+  cat > "${tmp}/isolated-base.yaml" <<'YAML'
+services:
+  deepseek-harness:
+    networks: !override
+      - inside
+networks:
+  inside:
+    internal: true
+  outside:
+YAML
+  cat > "${tmp}/isolated.yaml" <<'YAML'
+services:
+  deepseek-harness:
+    networks:
+      inside:
+        interface_name: web0
+      sidecar:
+        interface_name: browser0
+networks:
+  sidecar:
+    internal: true
+YAML
+  sed '/^    internal: true/d' "${tmp}/isolated.yaml" > "${tmp}/bad-not-internal.yaml"
+  sed 's/^      sidecar:/      outside:/' "${tmp}/isolated.yaml" > "${tmp}/bad-outside.yaml"
+  sed 's/^networks:/&\n  inside:\n    internal: false/' "${tmp}/isolated.yaml" > "${tmp}/bad-reopened.yaml"
+  if ! harness_networks_internal "fixture" "${tmp}/isolated-base.yaml" "${tmp}/isolated.yaml" >/dev/null 2>&1; then
+    echo "  an isolated fixture should pass" >&2; rc=1
+  fi
+  if harness_networks_internal "fixture" "${tmp}/base.yaml" >/dev/null 2>&1; then
+    echo "  a fixture on the implicit default network should not count as isolated" >&2; rc=1
+  fi
+  for bad in bad-not-internal bad-outside bad-reopened; do
+    if harness_networks_internal "fixture" "${tmp}/isolated-base.yaml" "${tmp}/${bad}.yaml" >/dev/null 2>&1; then
+      echo "  regressed fixture ${bad}.yaml should not count as isolated" >&2; rc=1
+    fi
+  done
   rm -rf "${tmp}"
   return "${rc}"
 }
 if command -v yq >/dev/null 2>&1; then
-  check "browser-sidecar examples: every deepseek-harness network has a distinct non-eth* interface_name, the relay interface matches the primary network, and the browser sidecar stays on its own attached network" browser_sidecar_examples
+  check "browser-sidecar examples: every deepseek-harness network has a distinct non-eth* interface_name, the relay interface matches the primary network, the browser sidecar stays on its own attached network, and Chromium + egress leaves the Harness on internal networks only" browser_sidecar_examples
   check "browser-sidecar example check: extraction, network merge/replace/absent paths and regressed fixtures are tested" browser_sidecar_check_tests
 else
   skip_or_strict "yq not installed (browser-sidecar example checks)"
