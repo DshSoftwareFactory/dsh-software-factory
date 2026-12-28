@@ -40,11 +40,11 @@
 # scripts/static-check.sh enforces it and Renovate bumps them as one group.
 # The superagent variant is built FROM BASE_BWRAP.
 # renovate: datasource=docker depName=upstream-default packageName=runzhliu/deepseek-harness
-ARG BASE_DEFAULT=docker.io/runzhliu/deepseek-harness:0.4.0-alpha.1-r1@sha256:ca0f8cd1630e2f66a3f3fb5c61a44884d9699632e68f0160a9d50dd5a971ca3f
+ARG BASE_DEFAULT=docker.io/runzhliu/deepseek-harness:0.4.0-rc.1-r2@sha256:73a7494cbafb5fb97101a110b96f9e104f0b69fc17e48793a6cd3f72b5768cf9
 # renovate: datasource=docker depName=upstream-bwrap packageName=runzhliu/deepseek-harness
-ARG BASE_BWRAP=docker.io/runzhliu/deepseek-harness:0.4.0-alpha.1-r1-bwrap.1@sha256:fbf0c9130a5af576c2f91ab6e14aa135613dc4b63ff202fa141a2b7b4a445920
+ARG BASE_BWRAP=docker.io/runzhliu/deepseek-harness:0.4.0-rc.1-r2-bwrap.1@sha256:cf9956e2d9569e7953c12484ec9a7424bef3b645c8eb89dbf94141808618cdf0
 # renovate: datasource=docker depName=upstream-ungoogled packageName=runzhliu/deepseek-harness
-ARG BASE_UNGOOGLED=docker.io/runzhliu/deepseek-harness:0.4.0-alpha.1-r1-ungoogled.1@sha256:28a54364d69bb8e68ad08d51a2a2c0d3a0e738fc507a81f685c5bb122c9598b0
+ARG BASE_UNGOOGLED=docker.io/runzhliu/deepseek-harness:0.4.0-rc.1-r2-ungoogled.1@sha256:2767050ba520e228a1cdf79caa079b22483118d2674558aa17b2200f3e8bc2cc
 ARG VARIANT=default
 # The superagent variant's plugin: our fork of the DSH Super Agent prototype at
 # a commit of its `augmented` branch. SUPERAGENT_SHA256 is the sha256 of the
