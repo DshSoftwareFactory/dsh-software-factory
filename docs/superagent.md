@@ -651,10 +651,15 @@ Neither engine below authenticates its CDP endpoint, so **network isolation is
 the only access control**:
 
 - **Own network, reachable only from `deepseek-harness`:** publish no host port.
-  Upstream's Web relay (`dsh-web-relay`) requires a single concrete interface
-  when the Harness joins multiple networks: set `DSH_WEB_RELAY_INTERFACE: eth0`
-  and give the primary web network a higher Compose `priority` than the browser
-  network, so nothing listens on the Harness's browser-network interface.
+  Upstream's Web relay (`dsh-web-relay`) binds a single concrete interface when
+  the Harness joins multiple networks. Pin that interface's name with Compose
+  `interface_name` (Docker Engine >= 28.1, Compose >= 2.36), keep the default
+  gateway on it with `gw_priority`, and point `DSH_WEB_RELAY_INTERFACE` at the
+  same name, so nothing listens on the Harness's browser-network interface.
+  Compose `priority` alone does not determine interface names or the default
+  gateway. Use a name outside Docker's auto-generated `eth*` range (for example
+  `web0`, not `eth0`) so an explicit name cannot collide with another network's
+  auto-generated interface.
 - **No mounts, no secrets:** no workspace, no Harness home, no credentials; no
   route to the host, LAN, cloud metadata (`169.254.169.254`), or other
   services.
@@ -707,13 +712,17 @@ services:
   deepseek-harness:
     environment:
       DSH_BROWSER_CDP_URL: ws://browser:8787/devtools/browser
-      # Pin upstream's web relay to the primary network (eth0) so nothing
-      # listens on the browser network interface.
-      DSH_WEB_RELAY_INTERFACE: eth0
+      # Pin upstream's web relay to the primary network so nothing listens on
+      # the browser network interface (Docker Engine >= 28.1, Compose >= 2.36;
+      # `priority` alone does not set the interface name or default gateway).
+      DSH_WEB_RELAY_INTERFACE: web0
     networks:
       default:
+        interface_name: web0
+        gw_priority: 100
         priority: 100
       superagent-browser:
+        interface_name: browser0
         priority: 10
     depends_on:
       browser:
@@ -728,8 +737,9 @@ networks:
 
 When layered with [compose.superagent-egress.yaml](../compose.superagent-egress.yaml),
 replace `default:` under `deepseek-harness.networks` with `superagent-internal:`
-(keeping `priority: 100`), and enforce outbound egress filtering on
-`superagent-browser` at the host firewall or use the Chromium sidecar below.
+(keeping `interface_name: web0`, `gw_priority: 100` and `priority: 100`), and
+enforce outbound egress filtering on `superagent-browser` at the host firewall
+or use the Chromium sidecar below.
 The overlay sends the Harness's HTTP(S) traffic through Squid, which would
 refuse the sidecar: also set `NO_PROXY` and `no_proxy` to
 `localhost,127.0.0.1,::1,browser` in the Harness's `environment` (the overlay's
@@ -785,11 +795,14 @@ services:
       DSH_BROWSER_CDP_URL: http://172.30.250.10:9222
       NO_PROXY: localhost,127.0.0.1,::1,172.30.250.10
       no_proxy: localhost,127.0.0.1,::1,172.30.250.10
-      DSH_WEB_RELAY_INTERFACE: eth0
+      DSH_WEB_RELAY_INTERFACE: web0
     networks: !override
       superagent-internal:
+        interface_name: web0
+        gw_priority: 100
         priority: 100
       superagent-browser:
+        interface_name: browser0
         priority: 10
     depends_on:
       browser:
