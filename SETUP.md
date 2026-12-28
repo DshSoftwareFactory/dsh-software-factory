@@ -57,6 +57,15 @@ Day-to-day use is in [README.md](README.md) and [docs/install.md](docs/install.m
 
    A ruleset, not the classic protection's review setting, because only
    rulesets can exempt an app on a personal repository.
+5. **Actions policy** (Settings → Actions → Policies): one active policy
+   targeting `.github/workflows/renovate.yml`, whose event rule allows every
+   event in that file's `on:` block. GitHub blocks `pull_request_target` in
+   public repositories
+   [unless a policy allows it](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target);
+   without this, ticking a checkbox in a Renovate PR only leaves a red run.
+   The rule is an allowlist: when you add a trigger to the workflow, add it to
+   the policy too. A blocked run ends in `startup_failure`, and only its web
+   page gives the reason, not the API or `gh run view`.
 
 ## The same settings via `gh`
 
@@ -83,6 +92,12 @@ gh api -X POST repos/$R/rulesets --input - <<EOF
    "required_approving_review_count":1,"dismiss_stale_reviews_on_push":true,
    "require_code_owner_review":false,"require_last_push_approval":false,
    "required_review_thread_resolution":false}}]}
+EOF
+gh api -X POST repos/$R/actions/policies --input - <<'EOF'
+{"name":"renovate.yml: allowed events","enforcement":"active",
+ "conditions":{"workflow_path":{"include":[".github/workflows/renovate.yml"],"exclude":[]}},
+ "rules":[{"type":"restrict_action_events","parameters":{"allowed_events":
+   ["schedule","workflow_run","pull_request_target","issues","workflow_dispatch"]}}]}
 EOF
 ```
 
