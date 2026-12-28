@@ -24,6 +24,17 @@ docker compose logs deepseek-harness | grep 'dsh web:'   # open the link it prin
 Hosts without Landlock (e.g. Unraid), reverse proxies, API key secrets,
 running as another user, updating: [docs/install.md](docs/install.md).
 
+### Deploy from Git
+
+To run it on a server, start from a template repository: your settings live in
+Git, and merging a change deploys it with GitHub Actions. The web UI is on your
+Tailscale network only, with GitHub sign-in.
+
+- [dsh-personal-template](https://github.com/DshSoftwareFactory/dsh-personal-template):
+  your own always-on Harness.
+- [dsh-superagent-template](https://github.com/DshSoftwareFactory/dsh-superagent-template):
+  a [Superagent](#superagent-variant) that watches a GitHub repository.
+
 ## What it adds to the Harness
 
 - **File handling for a remote browser.** The Harness runs in a container, so
