@@ -25,8 +25,10 @@ Day-to-day use is in [README.md](README.md) and [docs/install.md](docs/install.m
      callback URL, no setup URL. *Only on this account*,
      so the organization that owns this repository must own the app.
    - Repository permissions: Contents, Pull requests, Issues, Workflows,
-     Commit statuses = read & write; Checks = read-only; Metadata = read-only
-     (mandatory).
+     Commit statuses = read & write; Checks, Dependabot alerts = read-only;
+     Metadata = read-only (mandatory). Without Dependabot alerts, Renovate
+     opens no security PRs and the dashboard issue warns
+     `Cannot access vulnerability alerts`.
    - Create it, generate a private key, then **Install App** on this
      repository only. Without the installation, the workflow fails with
      `Not Found … get-a-repository-installation-for-the-authenticated-app`.
