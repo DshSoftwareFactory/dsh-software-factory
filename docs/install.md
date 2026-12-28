@@ -14,7 +14,10 @@
 
 ## Quick start
 
-From a clone of this repository:
+For a server, the
+[template repository](https://github.com/DshSoftwareFactory/dsh-personal-template)
+deploys the Harness from Git, on your tailnet. To try it, from a clone of this
+repository:
 
 ```bash
 DSH_WORKSPACE=/abs/path/to/project docker compose up -d

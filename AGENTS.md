@@ -130,6 +130,7 @@ short; do not put repository instructions there.
 | `SETUP.md` | One-time repository setup: secrets, Renovate GitHub App, required checks, the review ruleset. |
 | `.github/workflows/` | `ci.yml` (build matrix, `images` aggregate, publish, release), `renovate.yml`. |
 | `README.md`, `docs/install.md`, `docs/plugins.md`, `docs/github-login.md`, `docs/remote-browser.md`, `docs/superagent.md` | User documentation. The README is the short pitch (what it adds, why it is reliable, plugin and tool tables, variants); the details live in the guides: installing, running and updating; each plugin's settings and caveats; the recommended GitHub App sign-in (`dsh-github-login`); the two remote-browser patches and what they cost; the whole superagent manual. |
+| [dsh-personal-template](https://github.com/DshSoftwareFactory/dsh-personal-template), [dsh-superagent-template](https://github.com/DshSoftwareFactory/dsh-superagent-template) | Not in this repository: templates that deploy the default and superagent variants from Git. They download `dind/*.sh` from here at a pinned release commit, and rely on the image's `CMD`, `/opt/dsh-superagent/lib/seed.js --check` and the `DSH_*` variables of the compose files: a change to those must reach them too. |
 | `LICENSE` | MIT, as upstream's. |
 | `docs/maintenance/` | Procedures for recurring maintenance (listed at the end of this file). |
 

@@ -88,7 +88,10 @@ Threads, the pause).
 ## Keep the configuration in git
 
 The Superagent's settings and prompts can come from a folder you keep in git
-instead of the panel. Mount it read-only and name it:
+instead of the panel. The
+[template repository](https://github.com/DshSoftwareFactory/dsh-superagent-template)
+is set up this way, checks the folder in CI and deploys every change. To do it
+yourself, mount the folder read-only and name it:
 
 ```yaml
 services:
