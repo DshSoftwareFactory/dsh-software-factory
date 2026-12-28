@@ -246,9 +246,9 @@ RUN set -eux; \
 FROM base-${VARIANT} AS tool-ocr
 ARG TARGETARCH
 # renovate: datasource=github-releases depName=alibaba/open-code-review
-ARG OCR_VERSION=1.14.16
-ARG OCR_SHA256_AMD64=e8c1fede917a8eda784f8ab775398435dfa2123e99d667e3eb89e34d74b9a9df
-ARG OCR_SHA256_ARM64=4b47e1d32125e572c98860c678c45797de50a42b362420a215dc54f0ee135515
+ARG OCR_VERSION=1.15.2
+ARG OCR_SHA256_AMD64=298a7fde6d3f9b9fe16f0fd29e280f2cfb1e1386a9fae2956a7ae3020dce4e2a
+ARG OCR_SHA256_ARM64=0c66d7f38e79ebeaae7151e350343effd5bef56dcad463bfad675f286a66d379
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV BASH_ENV=
 RUN set -eux; \
