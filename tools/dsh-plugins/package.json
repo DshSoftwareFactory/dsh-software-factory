@@ -6,7 +6,7 @@
   "dependencies": {
     "@dsh-software-factory/dsh-github-login": "0.2.0",
     "@dsh-software-factory/dsh-oidc-login": "0.4.0",
-    "@momojie-s/dsh-workspace-mcp": "github:Momojie-S/dsh-workspace-mcp#4035408262cdc3cd63d8c80fb9fd97fec12338f7",
+    "@momojie-s/dsh-workspace-mcp": "github:Momojie-S/dsh-workspace-mcp#842107d85434883188d25be7db71350c6c1acc5f",
     "@xbzbing/dsh-git-panel": "1.23.1",
     "dsh-plugin-chrome-controller": "github:cyberofficial/dsh-plugin-chrome-controller#e0c9da9cc4ea4a9063a046272f5dd9c5ad1aedec",
     "dsh-plugin-subscriptions": "0.11.1",
