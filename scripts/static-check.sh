@@ -1153,14 +1153,27 @@ doc_yaml_example() {  # doc_yaml_example <heading regex> <out file> [doc file]
 }
 # Kept portable across yq v4 releases: `if` needs v4.54.1, so branch in bash,
 # and v4.47 does not expand "\t" in a string, so use @tsv.
+no_compose_tags() {  # no_compose_tags <file> <yq path>
+  # Fails on any Compose merge tag (`!reset`, `!override`) at or below the path:
+  # one these checks do not model must not be mistaken for a plain merge.
+  local tags
+  tags="$(yq "$2 | .. | tag" "$1")" || return 1
+  if grep -q '^![^!]' <<<"${tags}"; then
+    echo "  unsupported Compose tag in ${2} of ${1}" >&2
+    return 1
+  fi
+}
 harness_networks_dump() {  # normalized deepseek-harness.networks of a compose file
   local q='.services["deepseek-harness"].networks' kind tag
   kind="$(yq "${q} | kind" "$1")" && tag="$(yq "${q} | tag" "$1")" || return 1
-  case "${kind}" in
-    seq | map) ;;
-    *) echo absent; return 0 ;;
+  # `!reset` drops the networks whatever its value.
+  if [[ "${tag}" == '!reset' ]]; then echo replace; return 0; fi
+  case "${kind}:${tag}" in
+    scalar:'!!null') echo absent; return 0 ;;
+    seq:'!override' | map:'!override') no_compose_tags "$1" "${q}[]" || return 1; echo replace ;;
+    seq:'!!seq' | map:'!!map') no_compose_tags "$1" "${q}" || return 1; echo merge ;;
+    *) echo "  unsupported deepseek-harness networks (${kind}, ${tag}) in ${1}" >&2; return 1 ;;
   esac
-  if [[ "${tag}" == '!override' ]]; then echo replace; else echo merge; fi
   if [[ "${kind}" == seq ]]; then
     yq -r "${q}"' | .[] | ["entry", ., ""] | @tsv' "$1"
   else
@@ -1169,6 +1182,7 @@ harness_networks_dump() {  # normalized deepseek-harness.networks of a compose f
 }
 harness_relay_dump() {  # DSH_WEB_RELAY_INTERFACE of deepseek-harness: "set\t<value>" or "absent"
   local q='.services["deepseek-harness"].environment' kind out=""
+  no_compose_tags "$1" "${q}" || return 1
   kind="$(yq "${q} | kind" "$1")" || return 1
   case "${kind}" in
     map)
@@ -1183,7 +1197,8 @@ harness_relay_dump() {  # DSH_WEB_RELAY_INTERFACE of deepseek-harness: "set\t<va
 }
 apply_harness_networks() {  # apply_harness_networks <compose file> <state tsv>
   # Runs the networks merge this ticket's examples need: an !override mapping or
-  # sequence replaces the base service networks; anything else merges per entry.
+  # sequence replaces the base service networks, !reset drops them, an untagged
+  # one merges per entry, and any other tag is an error.
   local file="$1" state="$2" dump op rc=0
   dump="$(mktemp "${TMPDIR:-/tmp}/harness-networks.XXXXXX")" || return 1
   if ! harness_networks_dump "$file" > "$dump"; then
@@ -1362,7 +1377,7 @@ harness_networks_internal() {  # harness_networks_internal <label> <compose file
   for name in "${names[@]}"; do
     internal=""
     for f in "$@"; do
-      if ! v="$(NETWORK="${name}" yq '.networks[strenv(NETWORK)].internal' "$f")"; then
+      if ! no_compose_tags "$f" .networks || ! v="$(NETWORK="${name}" yq '.networks[strenv(NETWORK)].internal' "$f")"; then
         echo "  ${label}: failed to read network '${name}' from ${f}" >&2
         return 1
       fi
@@ -1544,6 +1559,21 @@ YAML
   want="$(printf 'two\tweb9\n' | sort)"
   [[ "$(sort "${state}")" == "${want}" ]] || { echo "  !override networks mapping did not replace the state" >&2; rc=1; }
 
+  local tagged
+  for tagged in '!reset' '!reset null' '!reset []' '!reset [two]' '!reset {two: {interface_name: web9}}'; do
+    printf 'one\tweb0\ntwo\tweb1\n' > "${state}"
+    printf 'services:\n  deepseek-harness:\n    networks: %s\n' "${tagged}" > "${tmp}/reset.yaml"
+    apply_harness_networks "${tmp}/reset.yaml" "${state}" || rc=1
+    [[ ! -s "${state}" ]] || { echo "  networks '${tagged}' did not clear the state" >&2; rc=1; }
+  done
+  for tagged in '!unknown [two]' '!override' '{two: !reset null}' '{two: {interface_name: !reset web9}}' '!override {two: !reset null}'; do
+    printf 'one\tweb0\ntwo\tweb1\n' > "${state}"
+    printf 'services:\n  deepseek-harness:\n    networks: %s\n' "${tagged}" > "${tmp}/unsupported.yaml"
+    if apply_harness_networks "${tmp}/unsupported.yaml" "${state}" 2>/dev/null; then
+      echo "  unsupported networks '${tagged}' should be an error" >&2; rc=1
+    fi
+  done
+
   # Full-combo fixtures: a valid overlay passes (including list-form environment
   # and a relay interface inherited from the base file); regressions fail.
   cat > "${tmp}/base.yaml" <<'YAML'
@@ -1641,6 +1671,7 @@ YAML
   sed 's/        interface_name: browser0/        interface_name: web0/' "${tmp}/overlay.yaml" > "${tmp}/bad-dup-iface.yaml"
   sed '/        interface_name: browser0/d' "${tmp}/overlay.yaml" > "${tmp}/bad-no-iface.yaml"
   sed 's/interface_name: web0/interface_name: eth0/' "${tmp}/overlay.yaml" > "${tmp}/bad-eth-iface.yaml"
+  sed 's/DSH_WEB_RELAY_INTERFACE: web0/DSH_WEB_RELAY_INTERFACE: !reset web0/' "${tmp}/overlay.yaml" > "${tmp}/bad-reset-relay.yaml"
   sed 's/      - sidecar/      - default/' "${tmp}/overlay.yaml" > "${tmp}/bad-browser-primary.yaml"
   sed 's/      - sidecar/      - unattached/' "${tmp}/overlay.yaml" > "${tmp}/bad-browser-unattached.yaml"
 
@@ -1657,7 +1688,7 @@ YAML
     echo "  regressed fixture without any relay interface should fail" >&2; rc=1
   fi
   local bad
-  for bad in bad-relay bad-dup-iface bad-no-iface bad-browser-primary bad-override bad-eth-iface bad-browser-unattached bad-no-browser-net; do
+  for bad in bad-relay bad-reset-relay bad-dup-iface bad-no-iface bad-browser-primary bad-override bad-eth-iface bad-browser-unattached bad-no-browser-net; do
     if browser_sidecar_combo "fixture" "${tmp}/${bad}.yaml" "${tmp}/base.yaml" >/dev/null 2>&1; then
       echo "  regressed fixture ${bad}.yaml should fail" >&2; rc=1
     fi
@@ -1689,13 +1720,15 @@ YAML
   sed '/^    internal: true/d' "${tmp}/isolated.yaml" > "${tmp}/bad-not-internal.yaml"
   sed 's/^      sidecar:/      outside:/' "${tmp}/isolated.yaml" > "${tmp}/bad-outside.yaml"
   sed 's/^networks:/&\n  inside:\n    internal: false/' "${tmp}/isolated.yaml" > "${tmp}/bad-reopened.yaml"
+  sed 's/^    networks:/& !reset/' "${tmp}/isolated.yaml" > "${tmp}/bad-reset.yaml"
+  sed 's/^    internal: true/    internal: !reset true/' "${tmp}/isolated.yaml" > "${tmp}/bad-reset-internal.yaml"
   if ! harness_networks_internal "fixture" "${tmp}/isolated-base.yaml" "${tmp}/isolated.yaml" >/dev/null 2>&1; then
     echo "  an isolated fixture should pass" >&2; rc=1
   fi
   if harness_networks_internal "fixture" "${tmp}/base.yaml" >/dev/null 2>&1; then
     echo "  a fixture on the implicit default network should not count as isolated" >&2; rc=1
   fi
-  for bad in bad-not-internal bad-outside bad-reopened; do
+  for bad in bad-not-internal bad-outside bad-reopened bad-reset bad-reset-internal; do
     if harness_networks_internal "fixture" "${tmp}/isolated-base.yaml" "${tmp}/${bad}.yaml" >/dev/null 2>&1; then
       echo "  regressed fixture ${bad}.yaml should not count as isolated" >&2; rc=1
     fi
@@ -1705,7 +1738,7 @@ YAML
 }
 if command -v yq >/dev/null 2>&1; then
   check "browser-sidecar examples: every deepseek-harness network has a distinct non-eth* interface_name, the relay interface matches the primary network, the browser sidecar stays on its own attached network, and Chromium + egress leaves the Harness on internal networks only" browser_sidecar_examples
-  check "browser-sidecar example check: extraction, network merge/replace/absent paths and regressed fixtures are tested" browser_sidecar_check_tests
+  check "browser-sidecar example check: extraction, network merge/replace/reset/absent paths and regressed fixtures are tested" browser_sidecar_check_tests
 else
   skip_or_strict "yq not installed (browser-sidecar example checks)"
 fi
