@@ -6,9 +6,10 @@ what that variant needs: see
 `chromium-docker` and the Xvfb/noVNC desktop stack removed** and the
 [DSH Super Agent prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)
 pre-installed and enabled. That is a research prototype, not an official
-DeepSeek product: an orchestrator that watches a GitHub repository (or Feishu
-chats), decides which requests become work under a Policy you write, and runs
-an Executor Session per Ticket. It is built from **our fork**,
+DeepSeek product: an orchestrator that watches a GitHub repository, decides
+which requests become work under a Policy you write, and runs an Executor
+Session per Ticket. It can also take requests from [Slack](#requests-from-slack)
+or Feishu, and answers them there. It is built from **our fork**,
 [DshSoftwareFactory/dsh-superagent-prototype](https://github.com/DshSoftwareFactory/dsh-superagent-prototype)
 (branch `augmented`), not the stock prototype. The fork carries the
 container-compatibility changes of upstream's own `-superagent.1` image
@@ -25,7 +26,7 @@ commits rather than a patch file, plus the changes below.
 | `DSH_SUPERAGENT_TRUSTED_HOSTS` | The panel API behind a reverse proxy name (e.g. tsdproxy). A bare name matches only an `https://` Origin; list a plain-HTTP proxy as `http://<name>` |
 | Model catalog on current dsh | Reads `modelController.catalog()`, so model suggestions work |
 | Settings and prompts in a config folder | YAML and Markdown files in `$DSH_HOME/state/superagent/config` instead of rows in `orchestrator.sqlite`: readable, and easy to keep in git |
-| Slack Source, off by default | Takes requests from Slack as from Feishu |
+| Slack Source, off by default | Takes requests from Slack as from Feishu: mentions in channels and direct messages, answered in the thread ([setup](#requests-from-slack)) |
 | Self-review of the agent's PRs | A Worker opens its PR as a draft and has it reviewed before reporting it ready |
 | Declarative first-start seeding (`./seed`) & default workspace | Seeds the config folder and the pause from env vars and/or a YAML/JSON seed file, and registers the repo directory once in `workspaceRegistry` |
 | Pinned `login:id` GitHub allowed accounts | Pins allowed GitHub senders to their numeric account ID so a renamed or re-registered login cannot inherit access |
@@ -296,7 +297,7 @@ Like every declarative setting, this only seeds a fresh volume. To move an
 existing deployment, see
 [Moving the ticket directory root](#moving-the-ticket-directory-root).
 
-For custom Policy rules, admission tables, Feishu, or full prompt overrides,
+For custom Policy rules, admission tables, Slack, Feishu, or full prompt overrides,
 mount a YAML or JSON file and point `DSH_SUPERAGENT_SEED_FILE` at it (env vars
 override matching seed-file fields).
 
@@ -376,6 +377,80 @@ the running `dsh web` server process (and the Superagent's sessions) has the
 key in its environment. To test with `dsh headless` via `exec`, pass the env
 var explicitly on that command, or verify through a session in the running
 server.
+
+## Requests from Slack
+
+The Superagent can take requests from Slack: mentions in the channels you choose,
+and direct messages. It answers in the thread. It connects outwards (Socket
+Mode), so no port or public address is needed.
+
+The [template repository](https://github.com/DshSoftwareFactory/dsh-superagent-template#slack)
+has all of this ready to turn on. To add it to the Compose files of this
+repository instead:
+
+1. **Create the Slack app** and its two tokens, as in the
+   [deployment guide](https://github.com/DshSoftwareFactory/dsh-superagent-prototype/blob/augmented/docs/006-deployment.md#slack-app-optional).
+   Put each token in a file only the container's user can read, as for the
+   other secrets, and invite the bot to its channels.
+2. **Load the Slack plugin**, which is off by default, with
+   `superagent/slack.patch.yml`:
+
+   ```yaml
+   - id: dsh-superagent-slack
+     name: dsh-superagent/slack-watch
+     disabled: false
+   ```
+
+   and an overlay that adds it after the image's two patches and mounts the
+   tokens:
+
+   ```yaml
+   services:
+     deepseek-harness:
+       command:
+         - web
+         - --patch
+         - /opt/deepseek-harness/plugins/dsh-always-on/cordis.patch.yml
+         - --patch
+         - /opt/deepseek-harness/web.cordis.patch.yml
+         - --patch
+         - /opt/superagent/slack.patch.yml
+         - --no-open
+       volumes:
+         - ./superagent/slack.patch.yml:/opt/superagent/slack.patch.yml:ro
+       secrets:
+         - slack_bot_token
+         - slack_app_token
+   secrets:
+     slack_bot_token:
+       file: ./secrets/slack_bot_token
+     slack_app_token:
+       file: ./secrets/slack_app_token
+   ```
+
+3. **Turn the Source on** in the panel, or in `sources/slack.yaml` of a
+   [configuration folder](#keep-the-configuration-in-git):
+
+   ```yaml
+   enabled: true
+   config:
+     botTokenFile: /run/secrets/slack_bot_token
+     appTokenFile: /run/secrets/slack_app_token
+     channels:
+       - channelId: C0123456789
+         name: dev
+         listen: mentions
+     directMessages: true
+     otherChannels: none
+   ```
+
+4. **List who may ask for work** on Slack, by member ID, in the Policy. Until
+   the list has someone, no request from Slack is accepted.
+
+The bot can read every channel it is in, so what people write there can reach an
+agent: see the [threat model](#prompt-injection-threat-model-and-hardening). The
+allowlist of `compose.superagent-egress.yaml` does not include Slack, so that
+overlay blocks this Source as shipped.
 
 ## Manual setup
 
