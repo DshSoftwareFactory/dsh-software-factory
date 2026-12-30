@@ -79,8 +79,9 @@ Tailscale network only, with GitHub sign-in.
   Docker-in-Docker sidecar, never the host's socket — either VM-isolated with
   Kata Containers ([guide](docs/kata-docker.md)) or unprivileged with Sysbox
   ([guide](docs/sysbox-docker.md)).
-- **Superagent**: an autonomous agent that turns a GitHub repository's issues
-  into pull requests ([below](#superagent-variant)).
+- **Superagent** (beta): an autonomous agent that turns GitHub issues and Slack
+  messages into pull requests on your repository
+  ([below](#superagent-variant)).
 
 ## Why you can rely on it
 
@@ -191,18 +192,26 @@ on PATH, while `python3` stays upstream's bare interpreter):
 
 ## Superagent variant
 
+> [!NOTE]
+> This variant is in beta. If something does not work as documented, please
+> [open an issue](https://github.com/DshSoftwareFactory/dsh-software-factory/issues).
+
 The `superagent` image adds the
 [DSH Super Agent prototype](https://github.com/deepseek-ai/dsh-superagent-prototype),
 a research prototype by DeepSeek: an orchestrator that watches a GitHub
-repository (or Feishu chats), decides which requests become work under a
-Policy you write, and runs an agent session per ticket. We build
+repository, decides which requests become work under a Policy you write, and
+runs an agent session per ticket. It can also take requests from Slack or
+Feishu, and answers them there. We build
 [our fork](https://github.com/DshSoftwareFactory/dsh-superagent-prototype) (branch
-`augmented`) with container fixes, owner-only access to its panel, and
-declarative setup, and remove Chromium, `chromium-docker` and the Xvfb/noVNC
-desktop stack (use an isolated browser sidecar if Executors need a browser).
-It starts **paused, with every source off**, and can be
-configured entirely from Docker Compose, in its own project and volumes, apart
-from your personal Harness. Setup, hardening and threat model:
+`augmented`), which adds the Slack integration
+([setup](https://github.com/DshSoftwareFactory/dsh-superagent-template#slack)),
+automated review of the agent's own pull requests, settings and prompts in
+files, owner-only access to its panel, declarative setup and container fixes.
+We remove Chromium, `chromium-docker` and the Xvfb/noVNC desktop stack (use an
+isolated browser sidecar if Executors need a browser). It starts **paused,
+with every source off**, and can be configured entirely from Docker Compose,
+in its own project and volumes, apart from your personal Harness. Setup,
+hardening and threat model:
 [docs/superagent.md](docs/superagent.md).
 
 ## Variants and tags
