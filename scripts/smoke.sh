@@ -442,24 +442,30 @@ got="$(in_scratch /workspace env -u TMPDIR bash -c 'echo "[${TMPDIR-}]"')"
 [[ "${got}" == "[]" ]] || fail "cwd /workspace (no project) set TMPDIR to '${got}'"
 ! in_scratch / test -e /workspace/.tmp || fail "/workspace/.tmp was created"
 # npm's cache must be writable in a sandboxed session: the image default
-# under $DSH_HOME is read-only there, so BASH_ENV moves it into $TMPDIR
-# (issue #451); a writable cache (including a symlinked one) is kept, and an
-# unset variable falls back to npm's $HOME/.npm default.
+# under $DSH_HOME is read-only there, so BASH_ENV moves it into $TMPDIR, or
+# $HOME/.npm when there is no usable TMPDIR (issue #451); a writable cache
+# (including a symlinked or relative one) is kept, and an unset variable is
+# left to npm.
 got="$(in_scratch "${proj}" env -u TMPDIR bash -c 'echo "$NPM_CONFIG_CACHE"')"
 [[ "${got}" == /home/node/.dsh/npm-cache ]] || fail "uncaged NPM_CONFIG_CACHE is '${got}', expected the writable default"
 got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
 [[ "${got}" == "${proj}/.tmp/npm-cache" ]] || fail "unwritable NPM_CONFIG_CACHE gave '${got}', expected ${proj}/.tmp/npm-cache"
-in_scratch / sh -c "mkdir -p /workspace/npm-cache-target && ln -sfn /workspace/npm-cache-target /workspace/npm-cache-link"
+got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=rel-cache bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == "${proj}/rel-cache" ]] || fail "relative NPM_CONFIG_CACHE gave '${got}', expected ${proj}/rel-cache"
+in_scratch / sh -c "mkdir -p /workspace/npm-cache-target && ln -sfn /workspace/npm-cache-target /workspace/npm-cache-link && test -L /workspace/npm-cache-link" \
+  || fail "could not create the symlinked npm cache fixture"
 got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=/workspace/npm-cache-link bash -c 'echo "$NPM_CONFIG_CACHE"')"
 [[ "${got}" == /workspace/npm-cache-link ]] || fail "a symlinked NPM_CONFIG_CACHE was replaced by '${got}'"
+got="$(in_scratch /workspace env -u TMPDIR NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /workspace/.npm ]] || fail "at /workspace, unwritable NPM_CONFIG_CACHE gave '${got}', expected /workspace/.npm"
 got="$(in_scratch /workspace env TMPDIR=/proc NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
-[[ "${got}" == /nonexistent/read-only ]] || fail "with an unwritable TMPDIR, NPM_CONFIG_CACHE changed to '${got}'"
+[[ "${got}" == /workspace/.npm ]] || fail "with an unwritable TMPDIR, NPM_CONFIG_CACHE gave '${got}', expected /workspace/.npm"
 # The root is $HOME (upstream: /workspace), not a hard-coded path.
 in_scratch / mkdir -p /workspace/alt-home/proj
 got="$(in_scratch /workspace/alt-home/proj env -u TMPDIR HOME=/workspace/alt-home bash -c 'echo "$TMPDIR"')"
 [[ "${got}" == /workspace/alt-home/proj/.tmp ]] || fail "with HOME=/workspace/alt-home, TMPDIR is '${got}', expected /workspace/alt-home/proj/.tmp"
-got="$(in_scratch /workspace/alt-home/proj env -u TMPDIR -u NPM_CONFIG_CACHE HOME=/workspace/alt-home bash -c 'echo "$NPM_CONFIG_CACHE"')"
-[[ "${got}" == /workspace/alt-home/.npm ]] || fail "unset NPM_CONFIG_CACHE gave '${got}', expected the writable default /workspace/alt-home/.npm"
+got="$(in_scratch /workspace/alt-home/proj env -u TMPDIR -u NPM_CONFIG_CACHE HOME=/workspace/alt-home bash -c 'echo "[${NPM_CONFIG_CACHE-}]"')"
+[[ "${got}" == "[]" ]] || fail "unset NPM_CONFIG_CACHE was changed to '${got}'"
 got="$(in_scratch "${proj}" env -u TMPDIR -u HOME bash -c 'echo "[${TMPDIR-}]"')"
 [[ "${got}" == "[]" ]] || fail "with HOME unset, TMPDIR is '${got}', expected unset"
 for wd in "${proj}" "${proj}/sub/dir" /workspace / /tmp; do

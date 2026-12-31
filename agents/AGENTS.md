@@ -91,14 +91,15 @@ Prefer these to writing ad-hoc scripts. Check versions with `--version`.
 - Node: install per project (`npm install <pkg>`, `npx <pkg>`), never `-g`.
   No npm CLIs are preinstalled (no `tsc`, `eslint`, `prettier`, `vite`,
   `playwright`, …): use `npx <pkg>` or install them in the project. In a
-  sandboxed session inside a project, both work: the npm cache moves into
-  `$TMPDIR` when the default under the Harness home is read-only.
+  sandboxed session both work: when the cache under the Harness home is
+  read-only, it moves into `$TMPDIR` (a project's `.tmp`) or into `$HOME/.npm`
+  when there is no `$TMPDIR` (a session rooted at `/workspace`).
 - Python: a project venv, as above. Playwright is not preinstalled either;
   install it in the venv if you need browser automation.
 - System packages: not possible at runtime. Tell the user what is missing
   (they can extend the image) instead of trying workarounds.
 - Everything you install lives in `/workspace`: keep the project's
-  `.gitignore` up to date (`node_modules/`, `.venv/`).
+  `.gitignore` up to date (`node_modules/`, `.npm/`, `.venv/`).
 
 ## Docker (optional dind sidecar)
 
@@ -118,7 +119,7 @@ database client not installed here such as `mysql`, or a build).
   `-p <port>`, not `-p 127.0.0.1::<port>`. Inner containers cannot reach the
   Harness's `localhost` or the stack's other services.
 - If `docker build` fails with `read-only file system`, rerun it with
-  `DOCKER_CONFIG="$TMPDIR/.docker"`.
+  `DOCKER_CONFIG="${TMPDIR:-$HOME}/.docker"`.
 - Tests that hardcode `127.0.0.1` and have no host setting can run, from under
   `/workspace`, in a container on the daemon's host network: `docker run --rm
   --network host --user "$(id -u):$(id -g)" --group-add 2375 -e HOME=/tmp -v

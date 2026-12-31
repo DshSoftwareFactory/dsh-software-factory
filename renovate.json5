@@ -183,12 +183,6 @@
       extractVersion: '^v(?<version>\\d.*)$',
     },
     {
-      description: 'The engines field documents the base image runtime; never bump it',
-      matchManagers: ['npm'],
-      matchDepTypes: ['engines'],
-      enabled: false,
-    },
-    {
       description: 'Release binaries: refresh per-arch sha256 ARGs in the same commit',
       matchManagers: ['custom.regex'],
       matchFileNames: ['Dockerfile'],

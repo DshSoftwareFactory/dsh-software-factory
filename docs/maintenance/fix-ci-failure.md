@@ -6,8 +6,8 @@ on the PR's branch, or on a new branch with its own PR for `main` (never a
 direct push).
 
 1. **Classify the failure.** Open the failed job and search its log for the
-   first `FAIL`, `error`, `PATCH GUARD`, `PLUGIN GUARD`, `sha256sum: WARNING`
-   or `npm error` (`gh run view <run-id> --log-failed`).
+   first `FAIL`, `error`, `PATCH GUARD`, `PLUGIN GUARD` or `sha256sum: WARNING`
+   (`gh run view <run-id> --log-failed`).
 
    | Job / symptom | Likely cause | Go to |
    | --- | --- | --- |
