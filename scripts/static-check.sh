@@ -5,8 +5,9 @@
 #
 #   scripts/static-check.sh [--online] [--strict]
 #
-# --online additionally resolves the npm lockfile and Python wheels against
-# the registries for both target architectures (slower, needs network).
+# --online additionally resolves the Python wheels against the registries for
+# both target architectures, validates the Renovate config, and re-checks the
+# external image/checksum pins (slower, needs network).
 # --strict treats missing linters / yq as failures rather than skips (used by CI).
 set -uo pipefail
 
@@ -88,8 +89,8 @@ agents_home() {
 bash_env() {
   grep -qxF 'ARG BASH_ENV_SCRIPT=/opt/deepseek-harness-augmented/augmented-bash-env' Dockerfile \
     && grep -qxF 'COPY scripts/augmented-bash-env ${BASH_ENV_SCRIPT}' Dockerfile \
-    && grep -qxF '    BASH_ENV=${BASH_ENV_SCRIPT}' Dockerfile \
-    && grep -qF 'bash -n "${BASH_ENV}"' Dockerfile \
+    && grep -qxF 'ENV BASH_ENV=${BASH_ENV_SCRIPT}' Dockerfile \
+    && grep -qF 'bash -n "${BASH_ENV_SCRIPT}"' Dockerfile \
     && ! grep -Eq '^[^#]*TMPDIR' compose.yaml compose.bwrap.yaml
 }
 copy_sources_in_context() {

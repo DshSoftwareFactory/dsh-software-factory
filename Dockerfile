@@ -595,8 +595,7 @@ COPY scripts/augmented-bash-env ${BASH_ENV_SCRIPT}
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/devtools/venv/bin \
     DSH_AGENTS_HOME=/opt/deepseek-harness-augmented/agents \
     PLAYWRIGHT_BROWSERS_PATH=0 \
-    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
-    BASH_ENV=${BASH_ENV_SCRIPT}
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 # Upstream bundles @dsh-software-factory/dsh-always-on (Download / Show files / Edit,
 # Files-tree management, no "Open in <app>") but ships it off (DSH_ALWAYS_ON=0).
@@ -611,13 +610,17 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/augmented-entrypoint /usr/local/bin/ocr /usr/local/lib/deepseek-harness-augmented/write-manifest.sh; \
     sh -n /usr/local/bin/augmented-entrypoint; \
     sh -n /usr/local/bin/ocr; \
-    chmod 0644 "${BASH_ENV}"; \
-    bash -n "${BASH_ENV}"; \
+    chmod 0644 "${BASH_ENV_SCRIPT}"; \
+    bash -n "${BASH_ENV_SCRIPT}"; \
     base_variant="${VARIANT}"; [ "${VARIANT}" != superagent ] || base_variant=bwrap; \
     case "${base_variant}" in default) base="${BASE_DEFAULT}" ;; bwrap) base="${BASE_BWRAP}" ;; ungoogled) base="${BASE_UNGOOGLED}" ;; esac; \
     BASE_IMAGE="${base}" VARIANT="${VARIANT}" SEED_DIR="${SEED_DIR}" \
       /usr/local/lib/deepseek-harness-augmented/write-manifest.sh > /opt/devtools/MANIFEST.txt; \
     test -s /opt/devtools/MANIFEST.txt
+
+# BASH_ENV is set only after the build steps: any build-time bash would
+# otherwise source it (and create $DSH_HOME/npm-cache while probing the cache).
+ENV BASH_ENV=${BASH_ENV_SCRIPT}
 
 USER node
 WORKDIR /workspace

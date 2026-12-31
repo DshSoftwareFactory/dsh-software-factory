@@ -322,6 +322,15 @@ run '
 ' || fail "an AI CLI is bundled"
 pass "no AI CLIs bundled"
 
+run '
+  for c in atuin tmux nano mysql mysqldump playwright tsc tsx vite esbuild eslint prettier serve nodemon concurrently; do
+    if command -v "$c" >/dev/null; then echo "dropped CLI present: $c" >&2; exit 1; fi
+  done
+  test ! -e /opt/devtools/npm
+  ! python -c "import playwright" >/dev/null 2>&1
+' || fail "a dropped tool is still bundled"
+pass "dropped tools (atuin, tmux, nano, MySQL client, Playwright, npm CLIs) absent"
+
 docker run --rm "${hardening[@]}" --entrypoint python "${image}" -c '
 import importlib, subprocess, sys
 from importlib.metadata import version
@@ -644,6 +653,17 @@ for own in safe bare; do
 done
 pass "own BASH_ENV that sources ours: TMPDIR=<project>/.tmp under bash -euo pipefail with an unset variable in play (docs/install.md recipe)"
 
+# npx works with a relocated project cache in every variant (including the
+# Landlock variants: the container is the same hardened read-only-root image,
+# and the cache lives in the project's git-ignored .tmp).
+in_scratch / sh -c "mkdir -p ${proj}/npx-pkg \
+  && printf '%s\n' '{\"name\":\"local-probe\",\"version\":\"1.0.0\"}' > ${proj}/npx-pkg/package.json \
+  && (cd ${proj}/npx-pkg && npm pack --silent --pack-destination . >/dev/null)" \
+  || fail "could not build the local npm package for the npx smoke test"
+got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=/nonexistent/read-only bash -c "npx --yes --offline --package=${proj}/npx-pkg/local-probe-1.0.0.tgz node -e 'console.log(\"npx-ok\")'")"
+[[ "${got}" == npx-ok ]] || fail "npx with a relocated cache in the hardened container printed '${got}'"
+pass "npx works with a relocated project cache in every variant"
+
 if [[ "${base_variant}" == bwrap ]]; then
   # The cage dsh-sandbox-local builds in workspace-write mode: read-only /,
   # fresh /tmp, only the session workspace bound writable.
@@ -668,10 +688,6 @@ if [[ "${base_variant}" == bwrap ]]; then
   # installed in the cache: the smoke test's /workspace tmpfs is noexec.
   got="$(cage "${proj}" 'echo "$NPM_CONFIG_CACHE"')"
   [[ "${got}" == "${proj}/.tmp/npm-cache" ]] || fail "inside a bwrap cage NPM_CONFIG_CACHE is '${got}', expected ${proj}/.tmp/npm-cache"
-  in_scratch / sh -c "mkdir -p ${proj}/npx-pkg \
-    && printf '%s\n' '{\"name\":\"local-probe\",\"version\":\"1.0.0\"}' > ${proj}/npx-pkg/package.json \
-    && (cd ${proj}/npx-pkg && npm pack --silent --pack-destination . >/dev/null)" \
-    || fail "could not build the local npm package for the npx smoke test"
   got="$(cage "${proj}" "npx --yes --offline --package=${proj}/npx-pkg/local-probe-1.0.0.tgz node -e 'console.log(\"npx-ok\")'")"
   [[ "${got}" == npx-ok ]] || fail "npx in the bwrap cage printed '${got}'"
   pass "bwrap cage: NPM_CONFIG_CACHE moves into TMPDIR when the default is read-only, and npx works offline"

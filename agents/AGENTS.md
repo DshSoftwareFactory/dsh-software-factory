@@ -89,8 +89,9 @@ Prefer these to writing ad-hoc scripts. Check versions with `--version`.
 ## Installing more
 
 - Node: install per project (`npm install <pkg>`, `npx <pkg>`), never `-g`.
-  No npm CLIs are preinstalled (no `tsc`, `eslint`, `prettier`, `vite`,
-  `playwright`, …): use `npx <pkg>` or install them in the project. In a
+  No npm CLIs are preinstalled (no `typescript`/`tsc`, `eslint`, `prettier`,
+  `vite`, `playwright`, …): use `npx <pkg>` (e.g. `npx -p typescript tsc`) or
+  install them in the project. In a
   sandboxed session both work: when the cache under the Harness home is
   read-only, it moves into `$TMPDIR` (a project's `.tmp`) or into `$HOME/.npm`
   when there is no `$TMPDIR` (a session rooted at `/workspace`).
