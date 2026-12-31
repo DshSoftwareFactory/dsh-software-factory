@@ -29,8 +29,9 @@ below). On top of each base it adds only:
    Python library venv, listed with what each does in the "Developer tools"
    section of `README.md` (AI coding-agent CLIs are out of scope; `ocr` is a
    delegation-mode review CLI). The image bundles no npm CLIs, MySQL client or
-   Python Playwright: `npx <pkg>` works in sandboxed sessions, and projects
-   install what they need (issue #451). `gh` and `glab` are listed there too, marked
+   Python Playwright: `npx <pkg>` works in sandboxed project sessions (its
+   cache moves into `$TMPDIR`), and projects install what they need (issue
+   #451). `gh` and `glab` are listed there too, marked
    `*`: upstream ships them, we do not install them;
 3. **dsh plugins**: upstream's bundled `@dsh-software-factory/dsh-always-on` switched
    on (`ENV DSH_ALWAYS_ON=1`; upstream ships it off; Download/Show files/Edit

@@ -52,10 +52,12 @@
 #   also accepts $HOME/.tmp, for sessions rooted at /workspace itself, and does
 #   not know about Superagent's ticket roots), the .gitignore rule above and
 #   the NPM_CONFIG_CACHE relocation above.
-# - When a usable TMPDIR exists and the configured NPM_CONFIG_CACHE is not
-#   writable (in a sandbox the default one under $DSH_HOME is read-only),
-#   NPM_CONFIG_CACHE moves to <TMPDIR>/npm-cache, so `npx <pkg>` and `npm`
-#   work inside the sandbox (issue #451). A writable cache is kept.
+# - When a usable TMPDIR exists and the npm cache is not writable (the
+#   configured NPM_CONFIG_CACHE, or $HOME/.npm when unset or relative; in a
+#   sandbox the default under $DSH_HOME is read-only), NPM_CONFIG_CACHE moves
+#   to <TMPDIR>/npm-cache, so `npx <pkg>` and `npm` work inside the sandbox
+#   (issue #451). A writable cache is kept, including one reached through a
+#   symlink (the path comes from the environment, not the repository).
 # - Never fail, print or leak variables or functions: every `bash -c` sources this, also
 #   under `set -euo pipefail`. Under `bash -x` its lines are not traced (the
 #   guard below runs with stderr discarded) unless BASH_XTRACEFD points
@@ -86,10 +88,12 @@ __dsh_tmp_use() {
     && export TMPDIR="$1"
 }
 
-# Is $1 a writable real directory? Prove it with mktemp (access(2) can lie
-# under Landlock), refusing symlinks for the same reason as TMPDIR.
+# Is $1 a writable cache directory? Create it if missing and prove it with
+# mktemp (access(2) can lie under Landlock). Symlinks are followed here: the
+# path comes from the image or user environment, not from an untrusted
+# repository (unlike TMPDIR).
 __dsh_npm_cache_ok() {
-  ! [ -L "$1" ] \
+  { [ -d "$1" ] || command mkdir -m 0700 -- "$1" 2>/dev/null || [ -d "$1" ]; } \
     && [ -d "$1" ] \
     && __dsh_tmp_probe=$(command mktemp -- "$1/.dsh-probe.XXXXXXXXXX" 2>/dev/null) \
     && command rm -f -- "$__dsh_tmp_probe" 2>/dev/null
@@ -172,16 +176,17 @@ if ! { [ -d "${TMPDIR:-}" ] && [ -w "${TMPDIR:-}" ]; }; then
   fi
 fi
 
-if [ -n "${TMPDIR:-}" ] && [ -d "${TMPDIR}" ]; then
+if [ -n "${TMPDIR:-}" ] && [ -d "${TMPDIR}" ] && [ -w "${TMPDIR}" ]; then
   __dsh_npm_cache=${NPM_CONFIG_CACHE:-}
   case $__dsh_npm_cache in
     /*) ;;
-    *) __dsh_npm_cache= ;;
+    *) __dsh_npm_cache=${HOME:+${HOME%/}/.npm} ;;
   esac
   if [ -z "$__dsh_npm_cache" ] \
-    || ! __dsh_tmp_mkdir "$__dsh_npm_cache" \
     || ! __dsh_npm_cache_ok "$__dsh_npm_cache"; then
     export NPM_CONFIG_CACHE="${TMPDIR%/}/npm-cache"
+  else
+    export NPM_CONFIG_CACHE="$__dsh_npm_cache"
   fi
 fi
 

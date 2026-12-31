@@ -150,8 +150,9 @@ _Release binaries_, sha256-pinned per architecture:
 
 \* Shipped by upstream, listed for completeness.
 
-_Node.js CLIs_ are not preinstalled: use `npx <pkg>` (it works in sandboxed
-sessions; the cache lives in the project's `.tmp`) or install them in the
+_Third-party npm CLIs_ (TypeScript, Vite, ESLint, Prettier, Playwright, …) are
+not preinstalled: use `npx <pkg>` (it works in sandboxed project sessions,
+where the npm cache moves into the project's `.tmp`) or install them in the
 project. Python Playwright and the MySQL client are not preinstalled either:
 install Python Playwright in a project venv, or run MySQL and other services
 through a [dind sidecar](docs/sysbox-docker.md).

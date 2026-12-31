@@ -326,7 +326,8 @@ per-project `TMPDIR` (`<project>/.tmp`, ignored by git; for Superagent Tickets,
 [a directory outside the checkout](superagent.md#ticket-directories)). When the
 configured `NPM_CONFIG_CACHE` (upstream's is under the Harness home) cannot be
 written, as inside dsh's sandbox, the script points it at `<TMPDIR>/npm-cache`
-so `npx` and `npm` work there.
+so `npx` and `npm` work in a project session (a session rooted at `/workspace`
+itself has no `TMPDIR`).
 
 - **If you set `BASH_ENV` yourself** (e.g. to an environment file on a tools
   volume), it replaces ours: source ours from it, instead of keeping a

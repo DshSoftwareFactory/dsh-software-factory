@@ -90,9 +90,9 @@ Prefer these to writing ad-hoc scripts. Check versions with `--version`.
 
 - Node: install per project (`npm install <pkg>`, `npx <pkg>`), never `-g`.
   No npm CLIs are preinstalled (no `tsc`, `eslint`, `prettier`, `vite`,
-  `playwright`, …): use `npx <pkg>` or install them in the project. Both work
-  in sandboxed sessions: the npm cache moves into `$TMPDIR` when the default
-  under the Harness home is read-only.
+  `playwright`, …): use `npx <pkg>` or install them in the project. In a
+  sandboxed session inside a project, both work: the npm cache moves into
+  `$TMPDIR` when the default under the Harness home is read-only.
 - Python: a project venv, as above. Playwright is not preinstalled either;
   install it in the venv if you need browser automation.
 - System packages: not possible at runtime. Tell the user what is missing

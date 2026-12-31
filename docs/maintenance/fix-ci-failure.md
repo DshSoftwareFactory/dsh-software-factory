@@ -11,7 +11,7 @@ direct push).
 
    | Job / symptom | Likely cause | Go to |
    | --- | --- | --- |
-   | `validate`, `static-check` line `FAIL ...` | pin/lockfile/checksum inconsistency | fix the named check, rerun `scripts/static-check.sh --online` |
+   | `validate`, `static-check` line `FAIL ...` | pin/checksum inconsistency | fix the named check, rerun `scripts/static-check.sh --online` |
    | `build`, `PATCH GUARD:` / `PLUGIN GUARD:` / `test-dsh-fence:` / `test-dsh-tool-jobs:` | upstream changed something a patch or guard relies on | [bump-upstream.md](bump-upstream.md) |
    | `build`, `sha256sum: WARNING` / `FAILED` | checksum ARG stale or asset renamed | [bump-tool.md](bump-tool.md#checksums-release-binaries-yq-fzf-ocr) |
    | `build`, `pip` `No matching distribution` / `ResolutionImpossible` | Python bump problem | [bump-tool.md](bump-tool.md#python-toolspythonrequirementstxt) |
