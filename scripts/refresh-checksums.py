@@ -99,12 +99,6 @@ def _fzf_published(v: str, arch: str, url: str) -> str | None:
     return sums_file_lookup(text, url.rsplit("/", 1)[-1])
 
 
-def _atuin_published(v: str, arch: str, url: str) -> str | None:
-    text = fetch_text(url + ".sha256")
-    first = text.split()
-    return first[0] if first and re.fullmatch(r"[0-9a-f]{64}", first[0]) else None
-
-
 def _yq_published(v: str, arch: str, url: str) -> str | None:
     base = f"https://github.com/mikefarah/yq/releases/download/v{v}"
     order = fetch_text(f"{base}/checksums_hashes_order").split()
@@ -124,8 +118,6 @@ def _ocr_published(v: str, arch: str, url: str) -> str | None:
     text = fetch_text(f"https://github.com/alibaba/open-code-review/releases/download/v{v}/sha256sum.txt")
     return sums_file_lookup(text, url.rsplit("/", 1)[-1])
 
-
-ATUIN_TARGET = {"amd64": "x86_64-unknown-linux-musl", "arm64": "aarch64-unknown-linux-musl"}
 
 SUPERAGENT_DEP = "dsh-superagent"
 SUPERAGENT_REPO = "DshSoftwareFactory/dsh-superagent-prototype"
@@ -167,12 +159,6 @@ TOOLS = [
         "junegunn/fzf",
         lambda v, a: f"https://github.com/junegunn/fzf/releases/download/v{v}/fzf-{v}-linux_{a}.tar.gz",
         _fzf_published,
-    ),
-    Tool(
-        "ATUIN",
-        "atuinsh/atuin",
-        lambda v, a: f"https://github.com/atuinsh/atuin/releases/download/v{v}/atuin-{ATUIN_TARGET[a]}.tar.gz",
-        _atuin_published,
     ),
     Tool(
         "OCR",

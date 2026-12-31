@@ -5,9 +5,9 @@ README's "How it stays up to date".
 
 ```text
 Renovate (self-hosted in Actions, cron every 2h; GitHub skips many runs: ~1-2 a day in practice)
-  └─ PR per update: upstream images (3 pins, one PR) · yq/fzf/atuin (+ sha256 refresh)
+  └─ PR per update: upstream images (3 pins, one PR) · yq/fzf (+ sha256 refresh)
                     · ocr (weekly, + sha256 refresh) · dsh plugins · dsh-superagent fork commit (+ sha256 refresh)
-                    · npm CLIs · Python libs · Actions                    + "Dependency Dashboard" issue
+                    · Python libs · Actions                    + "Dependency Dashboard" issue
        └─ CI: static checks → build 4 variants × amd64+arm64 → smoke test each → `images`
             ├─ green → merged by Renovate (triggered by CI workflow_run) → main CI (build + smoke)
             │            └─ if the PR changed an upstream image pin → publish the 4 variant tags + moving tags

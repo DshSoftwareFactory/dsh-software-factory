@@ -4,13 +4,13 @@ A Renovate PR bumping something in `tools/`, a release binary or an Action
 went red, or a Debian package vanished. To add something new instead, see
 [add-to-image.md](add-to-image.md).
 
-## Checksums (release binaries: yq, fzf, atuin, ocr)
+## Checksums (release binaries: yq, fzf, ocr)
 
 Symptoms: `sha256sum: WARNING: 1 computed checksum did NOT match`, a 404 in a
 `fetch`, or `static-check` "checksum drift".
 
 ```bash
-python3 scripts/refresh-checksums.py --tool <depName>   # mikefarah/yq, junegunn/fzf, atuinsh/atuin, alibaba/open-code-review
+python3 scripts/refresh-checksums.py --tool <depName>   # mikefarah/yq, junegunn/fzf, alibaba/open-code-review
 ```
 
 - If it aborts with *downloaded != published*: **stop**. That is a potential
@@ -21,28 +21,6 @@ python3 scripts/refresh-checksums.py --tool <depName>   # mikefarah/yq, junegunn
   Dockerfile `RUN` step, then rerun the refresh. Keep arm64 and amd64.
 - If only one architecture exists for the new release, pin the previous
   version and say so.
-
-## npm (`tools/npm`)
-
-Regenerate the lockfile after editing `package.json`:
-
-```bash
-cd tools/npm
-npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-npm install-scripts ls        # lists packages with install scripts lacking a decision
-```
-
-- New package with install scripts: add it to `allowScripts` in
-  `package.json`: `true` only if the CLI needs it to work (native addon, binary
-  download of the tool itself), otherwise `false`. Explain in the commit.
-- `EBADENGINE` / needs newer Node than the base image (Node 24): pin the last
-  version supporting Node 24.
-- A CLI renamed its bin: update the bin list in the Dockerfile's `npm ci` step,
-  the version checks in `scripts/smoke.sh` and the command list in
-  `agents/AGENTS.md`.
-- Never add AI CLIs (Claude Code, Gemini, Codex, Cursor, Task Master, …):
-  excluded on purpose, and `static-check.sh` rejects them.
-- Peer conflicts (`ERESOLVE`): prefer holding back the bumped package.
 
 ## dsh plugins (`tools/dsh-plugins/package.json`)
 

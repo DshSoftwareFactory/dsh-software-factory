@@ -238,7 +238,8 @@ proposes the release.
   match. Update `tools/python/requirements.txt` pins, the cp version and
   `BASE_GLIBC_MINOR` (the base's glibc, `ldd --version`) in
   `scripts/static-check.sh` together.
-- Node major changed: check `engines` of the npm CLIs in the lockfile.
+- Node major changed: check that the `.mjs` helper scripts and the smoke
+  test's Node snippets still parse and run under the new Node.
 - A package we `apt-get install` is now already present: harmless.
 - `dsh --version` mismatch in smoke: `smoke.sh` derives the expected version
   from the tag (strip `-rN[-variant.M]`). If upstream changed its tag scheme, adapt that

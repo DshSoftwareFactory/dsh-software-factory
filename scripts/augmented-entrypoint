@@ -432,8 +432,9 @@ if ! is_info_cmd "$@"; then
           printf '\n## Browser sidecar\n\n'
           printf '%s\n' "- An isolated browser sidecar is reachable over the Chrome DevTools Protocol"
           printf '%s\n' "  at \`${DSH_BROWSER_CDP_URL}\`."
-          printf '%s\n' "- Connect from Playwright with \`connectOverCDP(\"${DSH_BROWSER_CDP_URL}\")\`"
-          printf '%s\n' "  (Node) or \`connect_over_cdp(\"${DSH_BROWSER_CDP_URL}\")\` (Python)."
+          printf '%s\n' "- Install Playwright in the project (Node or a Python venv), then connect with"
+          printf '%s\n' "  \`connectOverCDP(\"${DSH_BROWSER_CDP_URL}\")\` (Node) or"
+          printf '%s\n' "  \`connect_over_cdp(\"${DSH_BROWSER_CDP_URL}\")\` (Python)."
           printf '%s\n' "- The browser runs in a separate container, so \`localhost\` inside it is the"
           printf '%s\n' "  sidecar, not this container. To open a server started here, bind it to"
           printf '%s\n' "  \`0.0.0.0\` and navigate the browser to this container's IP on the shared"

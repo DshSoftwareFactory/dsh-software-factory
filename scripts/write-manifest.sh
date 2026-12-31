@@ -77,18 +77,7 @@ fi
 section "release binaries"
 printf 'yq=%s\n' "$(yq --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
 printf 'fzf=%s\n' "$(fzf --version | awk '{print $1}')"
-printf 'atuin=%s\n' "$(atuin --version | awk '{print $2}')"
 printf 'ocr=%s\n' "$(ocr --version | awk '{print $2}' | sed 's/^v//')"
-
-section "npm (/opt/devtools/npm, installed tree)"
-node -e '
-  const fs = require("node:fs");
-  const lock = require("/opt/devtools/npm/package-lock.json");
-  const rows = Object.entries(lock.packages)
-    .filter(([k]) => k && fs.existsSync("/opt/devtools/npm/" + k + "/package.json"))
-    .map(([k, v]) => `${k.replace(/^.*node_modules\//, "")}@${v.version}`);
-  console.log([...new Set(rows)].sort().join("\n"));
-'
 
 section "python (/opt/devtools/venv)"
 /opt/devtools/venv/bin/pip freeze --all --disable-pip-version-check | LC_ALL=C sort

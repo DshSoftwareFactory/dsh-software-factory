@@ -42,9 +42,9 @@ Tailscale network only, with GitHub sign-in.
   get **Download**, an in-browser **Edit**, **Upload**, rename, delete with
   restore and folder download as .zip, right in the Files tree
   ([dsh-always-on](docs/plugins.md#dsh-always-on-on), switched on).
-- **The tools a coding agent reaches for daily**: fd, bat, tmux, shellcheck,
-  database clients, the Docker CLI, yq, TypeScript, Vite, ESLint, Playwright,
-  pandas and more ([full list below](#developer-tools)).
+- **The tools a coding agent reaches for daily**: fd, bat, shellcheck,
+  database clients, the Docker CLI, yq, Python libraries (pandas, …), and
+  more ([full list below](#developer-tools)).
 - **Curated plugins, pre-installed**: a Git panel, per-project MCP servers,
   ChatGPT/Claude/Copilot subscriptions as model providers, the community
   plugin market… One click on the **Plugins** page turns them on, no download
@@ -126,8 +126,6 @@ _Debian packages_:
 | `fd` | Fast file-name search |
 | `bat` | `cat` with syntax highlighting |
 | `tree` | Directory trees |
-| `tmux` | Terminal multiplexer — keep servers running while you work |
-| `nano` | Terminal editor |
 | `shellcheck` | Shell-script linting |
 | `dig` | DNS queries |
 | `ip`, `ss` | Networking: interfaces, routes, sockets |
@@ -137,7 +135,6 @@ _Debian packages_:
 | `psql` | PostgreSQL client |
 | `redis-cli` | Redis client |
 | `sqlite3` | SQLite client |
-| `mysql`, `mysqldump` | MySQL clients (Debian's MariaDB) |
 | `docker`, `docker-compose` | Docker CLI plus `docker compose` and `docker buildx` plugins (client only; to give it a daemon, see [docs/kata-docker.md](docs/kata-docker.md) or [docs/sysbox-docker.md](docs/sysbox-docker.md)) |
 | `pkg-config` | Build-time library discovery |
 
@@ -149,23 +146,15 @@ _Release binaries_, sha256-pinned per architecture:
 | `glab`* | GitLab CLI: merge requests, issues, pipelines from the terminal |
 | `yq` | Mike Farah's YAML/JSON/XML processor |
 | `fzf` | Fuzzy finder |
-| `atuin` | Shell-history client (installed without account setup or shell integration) |
 | `ocr` | [OpenCodeReview](https://github.com/alibaba/open-code-review): picks the files and review rules, the agent's own model reviews ([no API key needed](docs/install.md#tools-that-need-configuration)) |
 
 \* Shipped by upstream, listed for completeness.
 
-_npm CLIs_ (`/opt/devtools/npm`, pinned by lockfile):
-
-| Tool | What it's for |
-| --- | --- |
-| `tsc`, `tsx` | TypeScript compilation and execution |
-| `vite`, `esbuild` | Fast build tools |
-| `eslint`, `prettier` | Code quality and formatting |
-| `serve` | Static file server |
-| `nodemon` | Auto-restarting dev server |
-| `concurrently` | Run multiple scripts in parallel |
-| `dotenv` | Load env vars from `.env` files |
-| `playwright` | Browser automation, Node and Python; uses upstream's Chromium (or a browser sidecar on `superagent`) |
+_Node.js CLIs_ are not preinstalled: use `npx <pkg>` (it works in sandboxed
+sessions; the cache lives in the project's `.tmp`) or install them in the
+project. Python Playwright and the MySQL client are not preinstalled either:
+install Python Playwright in a project venv, or run MySQL and other services
+through a [dind sidecar](docs/sysbox-docker.md).
 
 _Python libraries_ (venv at `/opt/devtools/venv`; it is the `python`/`pip`
 on PATH, while `python3` stays upstream's bare interpreter):
@@ -187,7 +176,6 @@ on PATH, while `python3` stays upstream's bare interpreter):
 | `desloppify` | Code-quality review (`scan`, then `next`); writes `.desloppify/` |
 | `bandit` | Python security checks |
 | `tree-sitter` (+ language pack) | Parser-backed code analysis |
-| `playwright` | Browser automation (pairs with the npm one) |
 | `apprise` | Notifications (library and `python -m apprise`; the `apprise` CLI is not on PATH) |
 
 ## Superagent variant

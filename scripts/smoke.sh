@@ -223,15 +223,14 @@ run '
 pass "job_output wait-visibility patch present in dsh-tool-jobs"
 
 # --- 4. tools ----------------------------------------------------------------
-yq_v="$(arg YQ_VERSION)"; fzf_v="$(arg FZF_VERSION)"; atuin_v="$(arg ATUIN_VERSION)"; ocr_v="$(arg OCR_VERSION)"
+yq_v="$(arg YQ_VERSION)"; fzf_v="$(arg FZF_VERSION)"; ocr_v="$(arg OCR_VERSION)"
 run "
   export HOME=/tmp
   yq --version | grep -F '${yq_v}'
   test \"\$(fzf --version | awk '{print \$1}')\" = '${fzf_v}'
-  atuin --version | grep -F '${atuin_v}'
   ocr --version | grep -F 'v${ocr_v}'
 " >/dev/null || fail "release binaries"
-pass "yq ${yq_v}, fzf ${fzf_v}, atuin ${atuin_v}, ocr ${ocr_v}"
+pass "yq ${yq_v}, fzf ${fzf_v}, ocr ${ocr_v}"
 # gh and glab come from upstream (README "Developer tools", *): only check that
 # they still run, and that their config lives in the Harness home as upstream
 # set it up (so `gh auth login` survives a restart on the read-only rootfs).
@@ -322,20 +321,6 @@ run '
   done
 ' || fail "an AI CLI is bundled"
 pass "no AI CLIs bundled"
-
-run '
-  export HOME=/tmp
-  cd /opt/devtools/npm
-  node -e "
-    const pkg = require(\"./package.json\");
-    for (const [name, want] of Object.entries(pkg.dependencies)) {
-      const got = require(\"./node_modules/\" + name + \"/package.json\").version;
-      if (got !== want) { console.error(name + \": \" + got + \" != \" + want); process.exit(1); }
-    }"
-  for b in tsc tsx vite esbuild eslint prettier nodemon concurrently playwright serve; do "$b" --version; done
-  command -v dotenv
-' >/dev/null || fail "npm CLIs"
-pass "npm CLIs at locked versions"
 
 docker run --rm "${hardening[@]}" --entrypoint python "${image}" -c '
 import importlib, subprocess, sys
@@ -456,6 +441,13 @@ got="$(in_scratch "${proj}" env TMPDIR=/tmp bash -c 'echo "$TMPDIR"')"
 got="$(in_scratch /workspace env -u TMPDIR bash -c 'echo "[${TMPDIR-}]"')"
 [[ "${got}" == "[]" ]] || fail "cwd /workspace (no project) set TMPDIR to '${got}'"
 ! in_scratch / test -e /workspace/.tmp || fail "/workspace/.tmp was created"
+# npm's cache must be writable in a sandboxed session: the image default
+# under $DSH_HOME is read-only there, so BASH_ENV moves it into $TMPDIR
+# (issue #451); a writable cache is kept.
+got="$(in_scratch "${proj}" env -u TMPDIR bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /home/node/.dsh/npm-cache ]] || fail "uncaged NPM_CONFIG_CACHE is '${got}', expected the writable default"
+got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == "${proj}/.tmp/npm-cache" ]] || fail "unwritable NPM_CONFIG_CACHE gave '${got}', expected ${proj}/.tmp/npm-cache"
 # The root is $HOME (upstream: /workspace), not a hard-coded path.
 in_scratch / mkdir -p /workspace/alt-home/proj
 got="$(in_scratch /workspace/alt-home/proj env -u TMPDIR HOME=/workspace/alt-home bash -c 'echo "$TMPDIR"')"
@@ -544,8 +536,6 @@ in_scratch / sh -c "
   git config user.email smoke@example.invalid
   git config user.name smoke
   printf 'package main\n' > main.go
-  printf 'export default [{ files: [\"**/*.js\"] }];\n' > eslint.config.mjs
-  printf 'export const ok = 1;\n' > ok.js
   git add . && git commit -qm init
 " || fail "could not prepare the origin repository for the Superagent BASH_ENV smoke test"
 sa_n=0
@@ -566,13 +556,13 @@ check_ticket_root() {   # <ticket root> [VAR=value...]: run from a fresh Ticket 
   [[ "${got}" == "${tmp}" ]] || fail "TMPDIR in a Ticket worktree subdirectory under ${ticket_root} is '${got}', expected ${tmp}"
   got="$(in_scratch "${tmp}" env -u TMPDIR "$@" bash -c 'echo "$TMPDIR"')"
   [[ "${got}" == "${tmp}" ]] || fail "TMPDIR from inside ${tmp} is '${got}', expected ${tmp}"
-  in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'printf "const = ;\n" > "$TMPDIR/scratch.js"; eslint .' \
-    || fail "eslint . in a Ticket worktree under ${ticket_root} fails on a scratch file"
+  in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'printf "def (:\n" > "$TMPDIR/scratch.py"; flake8 .' \
+    || fail "flake8 . in a Ticket worktree under ${ticket_root} fails on a scratch file"
   # Control: the same file inside the checkout does fail it. It stays there, so
   # the git and ocr checks below also cover tools that write to .tmp by name.
-  ! in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'cp "$TMPDIR/scratch.js" .tmp/; eslint .' >/dev/null 2>&1 \
-    || fail "the control scratch file in ${ticket}/.tmp did not fail eslint, so the check above proves nothing"
-  in_scratch "${ticket}" test -e .tmp/scratch.js || fail "${ticket}/.tmp was not created"
+  ! in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'cp "$TMPDIR/scratch.py" .tmp/; flake8 .' >/dev/null 2>&1 \
+    || fail "the control scratch file in ${ticket}/.tmp did not fail flake8, so the check above proves nothing"
+  in_scratch "${ticket}" test -e .tmp/scratch.py || fail "${ticket}/.tmp was not created"
   for got in "${ticket}/.tmp" "${ticket_root}/.tmp"; do
     [[ "$(in_scratch / tail -n 1 "${got}/.gitignore")" == '*' ]] || fail "${got}/.gitignore was not created with '*'"
   done
@@ -616,7 +606,7 @@ in_scratch / mkdir -p "${sa_reloc_ticket}/sub"
 got="$(in_scratch "${sa_reloc_ticket}/sub" env -u TMPDIR DSH_HOME="${sa_reloc_dsh}" bash -c 'echo "$TMPDIR"')"
 [[ "${got}" == "${sa_reloc_dsh}/state/superagent/work/.tmp/ticket-reloc" ]] || fail "with relocated DSH_HOME under \$HOME, TMPDIR is '${got}', expected ${sa_reloc_dsh}/state/superagent/work/.tmp/ticket-reloc"
 ! in_scratch / test -e "${sa_reloc_dsh}/.tmp" || fail "relocated DSH_HOME under \$HOME got ${sa_reloc_dsh}/.tmp instead of the ticket's"
-pass "BASH_ENV: a Ticket worktree under /workspace/.superagent-tickets, \$DSH_HOME/state/superagent/work or DSH_SUPERAGENT_TICKET_ROOT gets its own TMPDIR outside its checkout (eslint ., git status and ocr delegate preview clean, symlinks refused, relocated DSH_HOME works)"
+pass "BASH_ENV: a Ticket worktree under /workspace/.superagent-tickets, \$DSH_HOME/state/superagent/work or DSH_SUPERAGENT_TICKET_ROOT gets its own TMPDIR outside its checkout (flake8 ., git status and ocr delegate preview clean, symlinks refused, relocated DSH_HOME works)"
 
 # docs/install.md's recipe for users with their own BASH_ENV ("source ours from it",
 # "make your file safe under set -u"), exercised as written: an own file that
@@ -656,6 +646,22 @@ if [[ "${base_variant}" == bwrap ]]; then
   got="$(proj="${sa_caged}" cage "${sa_caged}" 'echo "$TMPDIR"')"
   [[ "${got}" == "${sa_caged}/.tmp" ]] || fail "in a bwrap cage on a Ticket directory TMPDIR is '${got}', expected ${sa_caged}/.tmp"
   pass "bwrap cage: TMPDIR=<project>/.tmp (also for a Ticket) is writable and survives the next cage (its /tmp does not)"
+
+  # npx needs a writable npm cache; inside the cage the image's default under
+  # the Harness home is read-only, so BASH_ENV moves NPM_CONFIG_CACHE into the
+  # project's TMPDIR and npx runs (issue #451). The package is local, so the
+  # check needs no network.
+  got="$(cage "${proj}" 'echo "$NPM_CONFIG_CACHE"')"
+  [[ "${got}" == "${proj}/.tmp/npm-cache" ]] || fail "inside a bwrap cage NPM_CONFIG_CACHE is '${got}', expected ${proj}/.tmp/npm-cache"
+  in_scratch / sh -c "mkdir -p ${proj}/npx-pkg \
+    && printf '%s\n' '{\"name\":\"local-probe\",\"version\":\"1.0.0\",\"bin\":{\"local-probe\":\"cli.js\"}}' > ${proj}/npx-pkg/package.json \
+    && printf '#!/usr/bin/env node\nconsole.log(\"local-probe-ok\")\n' > ${proj}/npx-pkg/cli.js \
+    && chmod +x ${proj}/npx-pkg/cli.js \
+    && (cd ${proj}/npx-pkg && npm pack --silent --pack-destination . >/dev/null)" \
+    || fail "could not build the local npm package for the npx smoke test"
+  got="$(cage "${proj}" "npx --yes --offline --package=${proj}/npx-pkg/local-probe-1.0.0.tgz local-probe")"
+  [[ "${got}" == local-probe-ok ]] || fail "npx in the bwrap cage printed '${got}'"
+  pass "bwrap cage: NPM_CONFIG_CACHE moves into TMPDIR when the default is read-only, and npx works offline"
 
   # OCR delegate mode inside the agent's cage: read-only / (HOME=/workspace is
   # therefore read-only), a fresh /tmp, only the project writable. It writes
@@ -781,7 +787,7 @@ code="$(curl --silent --max-time 15 --output /dev/null --write-out '%{http_code}
 pass "dsh web: authenticated GET / returns 200"
 
 # Desktop stack (compose.yaml healthcheck: noVNC :6080 and Chromium CDP :9222)
-# and Playwright connectOverCDP under production hardening (read-only rootfs,
+# and a CDP WebSocket handshake under production hardening (read-only rootfs,
 # noexec /tmp). The superagent variant strips Chromium and desktop completely,
 # so neither port may listen and DSH_DESKTOP_ENABLED=1 must refuse to start.
 if [[ "${variant}" == superagent ]]; then
@@ -808,15 +814,24 @@ else
     sleep 1
   done
   (( desktop_ok == 1 )) || fail "desktop stack (noVNC :6080 / Chromium CDP :9222) did not become ready within 30s"
-  in_container "${main}" 'NODE_PATH=/opt/devtools/npm/node_modules node -e "
+  in_container "${main}" 'node -e "
     (async () => {
-      const { chromium } = require(\"playwright\");
-      const browser = await chromium.connectOverCDP(\"http://127.0.0.1:9222\");
-      if (!browser.version()) process.exit(1);
-      await browser.close();
+      const v = await (await fetch(\"http://127.0.0.1:9222/json/version\")).json();
+      const ws = new WebSocket(v.webSocketDebuggerUrl);
+      const product = await new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error(\"timeout\")), 10000);
+        ws.addEventListener(\"open\", () => ws.send(JSON.stringify({ id: 1, method: \"Browser.getVersion\" })));
+        ws.addEventListener(\"message\", (e) => {
+          const m = JSON.parse(e.data);
+          if (m.id === 1) { clearTimeout(t); resolve(m.result && m.result.product); }
+        });
+        ws.addEventListener(\"error\", () => { clearTimeout(t); reject(new Error(\"ws error\")); });
+      });
+      ws.close();
+      if (!product) process.exit(1);
     })().catch((e) => { console.error(e); process.exit(1); });
-  "' || fail "Playwright connectOverCDP to http://127.0.0.1:9222 failed under production hardening"
-  pass "desktop stack (noVNC :6080, Chromium CDP :9222) ready and Playwright connectOverCDP works"
+  "' || fail "CDP WebSocket handshake to http://127.0.0.1:9222 failed under production hardening"
+  pass "desktop stack (noVNC :6080, Chromium CDP :9222) ready and the CDP WebSocket handshake works"
 fi
 
 # The cross-site page-load patch (Dockerfile; docs/remote-browser.md). A top-level page

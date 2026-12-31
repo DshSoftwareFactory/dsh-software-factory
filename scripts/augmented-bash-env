@@ -26,7 +26,7 @@
 #   Nothing happens when no root matches, when a root is unset, relative or /,
 #   or at a root itself; $HOME/.tmp is never created.
 # - A Ticket's TMPDIR is <ticket root>/.tmp/<ticket>, outside its checkout:
-#   linters that do not read .gitignore (`eslint .`) would otherwise fail on
+#   linters that do not read .gitignore (`flake8 .`) would otherwise fail on
 #   scratch files (issue #436). Executors are uncaged (danger-full-access), so
 #   they can write there; a caged session in a Ticket directory cannot, and
 #   falls back to <ticket>/.tmp by the walk below. <ticket>/.tmp still gets its
@@ -50,11 +50,16 @@
 # - Same rules as upstream's /opt/deepseek-harness/bwrap-bash-env
 #   (runzhliu/deepseek-harness-docker#49) except the root rules above (upstream
 #   also accepts $HOME/.tmp, for sessions rooted at /workspace itself, and does
-#   not know about Superagent's ticket roots) and the .gitignore rule above.
+#   not know about Superagent's ticket roots), the .gitignore rule above and
+#   the NPM_CONFIG_CACHE relocation above.
+# - When a usable TMPDIR exists and the configured NPM_CONFIG_CACHE is not
+#   writable (in a sandbox the default one under $DSH_HOME is read-only),
+#   NPM_CONFIG_CACHE moves to <TMPDIR>/npm-cache, so `npx <pkg>` and `npm`
+#   work inside the sandbox (issue #451). A writable cache is kept.
 # - Never fail, print or leak variables or functions: every `bash -c` sources this, also
 #   under `set -euo pipefail`. Under `bash -x` its lines are not traced (the
 #   guard below runs with stderr discarded) unless BASH_XTRACEFD points
-#   elsewhere. Each call runs mktemp and rm for the probe; mkdir runs once per
+#   elsewhere. Each call runs mktemp and rm for the probes; mkdir runs once per
 #   project, and mktemp, ln and rm for the .gitignore once per .tmp.
 
 { __dsh_tmp_flags=$-; set +x; } 2>/dev/null
@@ -79,6 +84,15 @@ __dsh_tmp_use() {
     && __dsh_tmp_probe=$(command mktemp -- "$1/.dsh-probe.XXXXXXXXXX" 2>/dev/null) \
     && command rm -f -- "$__dsh_tmp_probe" 2>/dev/null \
     && export TMPDIR="$1"
+}
+
+# Is $1 a writable real directory? Prove it with mktemp (access(2) can lie
+# under Landlock), refusing symlinks for the same reason as TMPDIR.
+__dsh_npm_cache_ok() {
+  ! [ -L "$1" ] \
+    && [ -d "$1" ] \
+    && __dsh_tmp_probe=$(command mktemp -- "$1/.dsh-probe.XXXXXXXXXX" 2>/dev/null) \
+    && command rm -f -- "$__dsh_tmp_probe" 2>/dev/null
 }
 
 # Make $1 ignore itself: dsh snapshots every non-ignored file into the small
@@ -158,8 +172,21 @@ if ! { [ -d "${TMPDIR:-}" ] && [ -w "${TMPDIR:-}" ]; }; then
   fi
 fi
 
-unset -f __dsh_tmp_mkdir __dsh_tmp_use __dsh_tmp_ignore
-unset __dsh_tmp_dsh __dsh_tmp_home __dsh_tmp_cand __dsh_tmp_root __dsh_tmp_rest __dsh_tmp_dir __dsh_tmp_probe __dsh_tmp_ticket
+if [ -n "${TMPDIR:-}" ] && [ -d "${TMPDIR}" ]; then
+  __dsh_npm_cache=${NPM_CONFIG_CACHE:-}
+  case $__dsh_npm_cache in
+    /*) ;;
+    *) __dsh_npm_cache= ;;
+  esac
+  if [ -z "$__dsh_npm_cache" ] \
+    || ! __dsh_tmp_mkdir "$__dsh_npm_cache" \
+    || ! __dsh_npm_cache_ok "$__dsh_npm_cache"; then
+    export NPM_CONFIG_CACHE="${TMPDIR%/}/npm-cache"
+  fi
+fi
+
+unset -f __dsh_tmp_mkdir __dsh_tmp_use __dsh_tmp_ignore __dsh_npm_cache_ok
+unset __dsh_tmp_dsh __dsh_tmp_home __dsh_tmp_cand __dsh_tmp_root __dsh_tmp_rest __dsh_tmp_dir __dsh_tmp_probe __dsh_tmp_ticket __dsh_npm_cache
 case $__dsh_tmp_flags in
   *x*) unset __dsh_tmp_flags; set -x ;;
   *) unset __dsh_tmp_flags ;;

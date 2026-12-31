@@ -36,7 +36,7 @@
   // tools/dsh-plugins/package.json is a pin list read by the Dockerfile, not
   // an npm project: no lockfile, and every dependency is a dsh plugin.
   npm: {
-    managerFilePatterns: ['/(^|/)tools/npm/package\\.json$/', '/(^|/)tools/dsh-plugins/package\\.json$/'],
+    managerFilePatterns: ['/(^|/)tools/dsh-plugins/package\\.json$/'],
   },
 
   // Only the overlays that pin third-party images: compose.yaml's own image is
@@ -235,13 +235,6 @@
       description: 'npm: keep exact pins',
       matchManagers: ['npm'],
       rangeStrategy: 'pin',
-    },
-    {
-      description: 'npm dev tooling: group weekly',
-      matchManagers: ['npm'],
-      matchFileNames: ['tools/npm/package.json'],
-      groupName: 'npm dev tooling',
-      schedule: ['* 0-5 * * 1'],
     },
     {
       description: 'dsh plugins baked into the seed profile: one PR each (CI re-checks compatibility and smoke-tests the profile)',
