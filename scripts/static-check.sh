@@ -1115,6 +1115,72 @@ else
   skip_or_strict "docker compose not installed (overlay merge check)"
 fi
 
+step "browser-sidecar examples (docs/superagent.md)"
+# The examples live only in docs/superagent.md: layer them on the real compose
+# files as documented, let Compose merge them, and check on the result that the
+# web relay stays off the browser network and the sidecar on its own one
+# (issue #441; no Docker daemon needed, so Docker's own behaviour is not tested).
+doc_yaml_example() {  # doc_yaml_example <heading prefix>: first fenced block of that section
+  awk -v heading="$1" '
+    !found { found = index($0, heading) == 1; next }
+    /^```/ { if (inblock) exit; inblock = 1; next }
+    inblock { print; next }
+    /^#/ { exit }
+  ' docs/superagent.md
+}
+sidecar_combo() {  # sidecar_combo <label> <primary network> <all networks internal: true|false> <compose files...>
+  local label="$1" primary="$2" isolated="$3" config problems f
+  local -a files=()
+  shift 3
+  for f in "$@"; do files+=(-f "${f}"); done
+  if ! config="$(docker compose "${files[@]}" config --format json)"; then
+    echo "  ${label}: Compose rejects the example (interface_name needs Compose >= 2.36)" >&2
+    return 1
+  fi
+  problems="$(jq -r --arg label "${label}" --arg primary "${primary}" --argjson isolated "${isolated}" '
+    .networks as $defs
+    | .services["deepseek-harness"] as $harness
+    | ($harness.networks | map_values(.interface_name // "")) as $ifaces
+    | (.services.browser.networks // {} | keys) as $browser
+    | (($ifaces | to_entries[]
+        | if .value == "" then "network \(.key) has no interface_name"
+          elif .value | test("^eth[0-9]") then "\(.value) on \(.key) is in the auto-generated eth* range"
+          else empty end),
+      (if ($ifaces | map(.) | unique | length) != ($ifaces | length) then "two networks share an interface_name" else empty end),
+      (if ($ifaces | has($primary) | not) then "deepseek-harness is not on \($primary)"
+       elif $harness.environment.DSH_WEB_RELAY_INTERFACE != $ifaces[$primary] then "DSH_WEB_RELAY_INTERFACE is not the interface of \($primary)"
+       else empty end),
+      (if $browser == [] or ($browser | any(. == "default" or . == $primary)) then "browser is not on a network of its own" else empty end),
+      ($browser - ($ifaces | keys) | .[] | "deepseek-harness is not on the browser network \(.)"),
+      ($ifaces | keys[] | select($isolated and $defs[.].internal != true) | "network \(.) is not internal, so it bypasses the egress proxy"))
+    | "  \($label): \(.)"
+  ' <<<"${config}")" || { echo "  ${label}: cannot read the merged configuration" >&2; return 1; }
+  [[ -z "${problems}" ]] || { echo "${problems}" >&2; return 1; }
+}
+browser_sidecar_examples() {
+  local tmp rc=0
+  local -a base=(compose.yaml compose.superagent.yaml)
+  local -a egress=("${base[@]}" compose.superagent-egress.yaml)
+  tmp="$(mktemp -d)" || return 1
+  doc_yaml_example '### Example: Kitesurf sidecar' > "${tmp}/kitesurf.yaml"
+  doc_yaml_example '### Alternative: Chromium headless-shell' > "${tmp}/chromium.yaml"
+  # The edit the guide describes for Kitesurf on top of the egress overlay.
+  sed -e 's/^      default:$/      superagent-internal:/' -e '/^ *gw_priority:/d' \
+    "${tmp}/kitesurf.yaml" > "${tmp}/kitesurf-egress.yaml"
+  sidecar_combo "Kitesurf" default false "${base[@]}" "${tmp}/kitesurf.yaml" || rc=1
+  # Not isolated: Kitesurf cannot use the proxy (the guide says to filter its
+  # network at the host firewall).
+  sidecar_combo "Kitesurf + egress" superagent-internal false "${egress[@]}" "${tmp}/kitesurf-egress.yaml" || rc=1
+  sidecar_combo "Chromium + egress" superagent-internal true "${egress[@]}" "${tmp}/chromium.yaml" || rc=1
+  rm -rf "${tmp}"
+  return "${rc}"
+}
+if command -v jq >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  check "browser-sidecar examples merge, keep the web relay on the primary network and the sidecar on its own" browser_sidecar_examples
+else
+  skip_or_strict "docker compose or jq not installed (browser-sidecar example checks)"
+fi
+
 step "CI build trigger covers the image's inputs"
 ci_trigger_covers_copies() {
   # ci.yml builds the image only when a changed file matches its pattern:
