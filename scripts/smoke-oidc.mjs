@@ -19,7 +19,9 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { createServer, request } from 'node:http';
 
-const providerPort = Number(process.env.OIDC_PROVIDER_PORT ?? 39999);
+// Below Linux's default ephemeral range (32768-60999), so a transient
+// outbound connection cannot occupy it (EADDRINUSE in CI).
+const providerPort = Number(process.env.OIDC_PROVIDER_PORT ?? 29999);
 const dshPort = Number(process.env.DSH_PORT ?? 3080);
 const publicHost = process.env.OIDC_PUBLIC_HOST ?? 'dsh.smoke.test';
 const clientId = process.env.OIDC_CLIENT_ID ?? 'dsh';

@@ -25,11 +25,14 @@ below). On top of each base it adds only:
    configured `waitDefault`/`waitCap` in the `timeout_ms` schema and reports
    `wait timed out after <ms>ms` when a `wait: true` call expires while the job
    is still running);
-2. **developer tooling**: apt tools, release binaries (yq, fzf, atuin, ocr),
-   npm CLIs and a Python library venv, listed with what each does in the
-   "Developer tools" section of `README.md` (AI coding-agent CLIs are out of
-   scope; `ocr` is a delegation-mode review CLI). `gh` and `glab` are listed
-   there too, marked `*`: upstream ships them, we do not install them;
+2. **developer tooling**: apt tools, release binaries (yq, fzf, ocr) and a
+   Python library venv, listed with what each does in the "Developer tools"
+   section of `README.md` (AI coding-agent CLIs are out of scope; `ocr` is a
+   delegation-mode review CLI). The image bundles no npm CLIs, MySQL client or
+   Python Playwright: `npx <pkg>` works in sandboxed sessions (its cache moves
+   into `$TMPDIR`, or `$HOME/.npm` when there is none), and projects install
+   what they need (issue #451). `gh` and `glab` are listed there too, marked
+   `*`: upstream ships them, we do not install them;
 3. **dsh plugins**: upstream's bundled `@dsh-software-factory/dsh-always-on` switched
    on (`ENV DSH_ALWAYS_ON=1`; upstream ships it off; Download/Show files/Edit
    instead of the dead "open locally" buttons; its patch is in upstream's
@@ -95,7 +98,6 @@ short; do not put repository instructions there.
 | `agents/AGENTS.md` | Model-facing instructions rendered at build time into `$DSH_AGENTS_HOME` (and `agents-headless` for desktop variants) by `scripts/augmented-render-agents.mjs`. Its `<!-- commands -->` table is smoke-tested; `<!-- desktop -->` blocks appear only with the desktop, `<!-- chromium -->` ones only where Chromium is installed, `<!-- nochromium -->` ones only on superagent. |
 | `scripts/augmented-render-agents.mjs` | Build-time: renders `agents/AGENTS.md` into desktop (`--desktop`), headless-with-Chromium (`--headless`) and no-browser (`--nobrowser`, superagent) copies, failing with `AGENTS GUARD:` if markers are unbalanced or a copy mentions what it must not (or lacks what it must). |
 | `tools/dsh-plugins/package.json` | dsh plugins of the seed profile (exact pins) and which start enabled (`dshPlugins.enabled`). Not an npm project. |
-| `tools/npm/package.json` + `package-lock.json` | npm CLIs (exact versions) and the `allowScripts` install-script policy. |
 | `tools/python/requirements.txt` | Python libraries (exact `==` pins, wheels only). |
 | `scripts/patch-dsh-fence.mjs` | Build-time: the cross-site page-load patch of `dsh-client-connection` (two guarded text replacements; `PATCH GUARD:` on any upstream change). |
 | `scripts/test-dsh-fence.mjs` | Its test: runs dsh's own fence unpatched and patched over ~3.4M requests and fails if any decision other than a cross-site top-level page load outside `/api` and `/connect` changes. Run by the build (on the base's file) and by `static-check.sh --online` (on npm). |
@@ -103,7 +105,7 @@ short; do not put repository instructions there.
 | `scripts/test-dsh-tool-jobs.mjs` | Its test: runs dsh's own `dsh-tool-jobs` unpatched and patched over schema, timeout, clamping, steer, settlement, abort and `finalizeContent` cases plus anchor guards. Run by the build (on the base's file) and by `static-check.sh --online` (on npm). |
 | `scripts/check-superagent-deps.mjs` | Build-time (superagent builder stage): fails with `SUPERAGENT GUARD:` unless the plugin's installed production dependencies are exactly the fork's locked ones (names, versions, nothing extra). |
 | `scripts/install-dsh-plugins.mjs` | Build-time: installs the plugins with `dsh plugin --profile web add`, grants exemptions to incompatible *disabled* plugins, deselects disabled ones, pins the pnpm store. `--superagent <dir>` (superagent variant) also links the built dsh-superagent, enabled, after dsh's own compatibility check, with a `stateDir` in the Harness home and a link that survives any `DSH_HOME` depth. |
-| `scripts/augmented-bash-env` | Runtime: baked at `/opt/deepseek-harness-augmented/augmented-bash-env` and named by `BASH_ENV`, so every agent `bash -c` gets `TMPDIR=<project>/.tmp` (a Superagent Ticket: `<ticket root>/.tmp/<ticket>`, outside its checkout, plus pnpm's store and the pip and Yarn caches in `<ticket root>/.cache`, shared by the Tickets). Must never fail or print; its header lists the rules and the why; `docs/install.md` what users with their own `BASH_ENV` must do. |
+| `scripts/augmented-bash-env` | Runtime: baked at `/opt/deepseek-harness-augmented/augmented-bash-env` and named by `BASH_ENV`, so every agent `bash -c` gets `TMPDIR=<project>/.tmp` (a Superagent Ticket: `<ticket root>/.tmp/<ticket>`, outside its checkout), when the configured npm cache is not writable, `NPM_CONFIG_CACHE=<TMPDIR>/npm-cache` or `$HOME/.npm` (issue #451), and, for a Ticket, pnpm's store and the pip and Yarn caches in `<ticket root>/.cache`, shared by the Tickets. Must never fail or print; its header lists the rules and the why; `docs/install.md` what users with their own `BASH_ENV` must do. |
 | `scripts/augmented-ocr` | Runtime: wrapper baked at `/usr/local/bin/ocr` around the verified `ocr` binary (`/usr/local/lib/deepseek-harness-augmented/ocr`). When `OCR_HOME` is read-only and `TMPDIR` is the per-project one, relocates `OCR_HOME` to `$TMPDIR/ocr-home` (symlinking entries except `sessions` to the real folder, refreshing stale symlinks) so native review sessions persist in `.tmp`. |
 | `scripts/augmented-entrypoint` | Runtime: seeds a Harness home that has no `web` profile, never edits an existing one, serves the headless `AGENTS.md` when `DSH_DESKTOP_ENABLED=0` (appending a sidecar Browser section when `DSH_BROWSER_CDP_URL` is set), reads optional `DEEPSEEK_API_KEY_FILE` and `DSH_SECRET_<NAME>_FILE` secrets, then execs upstream's entrypoint. Superagent variant: refuses `DSH_DESKTOP_ENABLED=1` and refuses to start on a home whose existing profile does not enable the plugin (before touching anything), handles optional `DSH_SUPERAGENT_GH_TOKEN_FILE` login and repo auto-clone, seeds `state/superagent` (database and config folder, through the plugin's `seed.js --write`, from declarative `DSH_SUPERAGENT_*` / `DSH_SUPERAGENT_SEED_FILE` or paused defaults, fail-closed, never touching existing state: one from before the config folder is refused with the export command to run by hand; with sign-in configured and no explicit allowed senders, the sign-in allowlist, `login:id` kept, becomes the GitHub Source's), exports `DSH_SUPERAGENT_DEFAULT_WORKSPACE`, and handles opt-in `DSH_SUPERAGENT_FRICTION_LOGS` (switches `DSH_AGENTS_HOME` to the baked `agents-friction` directory, composed with the sidecar Browser section). |
 | `scripts/refresh-checksums.py` | Recomputes per-arch sha256 ARGs for release binaries and cross-checks them against upstream-published checksums; `--tool dsh-superagent` recomputes the superagent source tarball's (checks its embedded commit id). |
@@ -231,11 +233,7 @@ short; do not put repository instructions there.
   change a `<TOOL>_VERSION`, run
   `python3 scripts/refresh-checksums.py --tool <depName>`; never hand-edit
   hashes, and never switch a verified download to an unverified one.
-- **Exact pins only** (npm, pip, plugins). Keep `package-lock.json` in sync:
-  `cd tools/npm && npm install --package-lock-only --ignore-scripts`.
-- **Install scripts:** any locked npm package with install scripts needs an
-  explicit `true`/`false` entry in `allowScripts` (and no stale entries). The
-  build uses `--strict-allow-scripts`.
+- **Exact pins only** (pip, plugins).
 - **Every change reaches `main` through a pull request**, merged only with
   `validate` and `images` green. Merging without an approving review (the
   admin bypass of the review ruleset, see `SETUP.md`) is a maintainer's call,
@@ -248,7 +246,7 @@ short; do not put repository instructions there.
 
 ```bash
 scripts/static-check.sh            # fast, offline
-scripts/static-check.sh --online   # + npm ci dry-run, wheel resolution for both arches, checksum verification
+scripts/static-check.sh --online   # + wheel resolution for both arches, checksum verification
 # with Docker available:
 for v in default bwrap ungoogled superagent; do
   docker buildx build --platform linux/amd64 --build-arg VARIANT=$v --load -t dsh-aug:$v .

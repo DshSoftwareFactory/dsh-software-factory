@@ -223,15 +223,14 @@ run '
 pass "job_output wait-visibility patch present in dsh-tool-jobs"
 
 # --- 4. tools ----------------------------------------------------------------
-yq_v="$(arg YQ_VERSION)"; fzf_v="$(arg FZF_VERSION)"; atuin_v="$(arg ATUIN_VERSION)"; ocr_v="$(arg OCR_VERSION)"
+yq_v="$(arg YQ_VERSION)"; fzf_v="$(arg FZF_VERSION)"; ocr_v="$(arg OCR_VERSION)"
 run "
   export HOME=/tmp
   yq --version | grep -F '${yq_v}'
   test \"\$(fzf --version | awk '{print \$1}')\" = '${fzf_v}'
-  atuin --version | grep -F '${atuin_v}'
   ocr --version | grep -F 'v${ocr_v}'
 " >/dev/null || fail "release binaries"
-pass "yq ${yq_v}, fzf ${fzf_v}, atuin ${atuin_v}, ocr ${ocr_v}"
+pass "yq ${yq_v}, fzf ${fzf_v}, ocr ${ocr_v}"
 # gh and glab come from upstream (README "Developer tools", *): only check that
 # they still run, and that their config lives in the Harness home as upstream
 # set it up (so `gh auth login` survives a restart on the read-only rootfs).
@@ -324,18 +323,13 @@ run '
 pass "no AI CLIs bundled"
 
 run '
-  export HOME=/tmp
-  cd /opt/devtools/npm
-  node -e "
-    const pkg = require(\"./package.json\");
-    for (const [name, want] of Object.entries(pkg.dependencies)) {
-      const got = require(\"./node_modules/\" + name + \"/package.json\").version;
-      if (got !== want) { console.error(name + \": \" + got + \" != \" + want); process.exit(1); }
-    }"
-  for b in tsc tsx vite esbuild eslint prettier nodemon concurrently playwright serve; do "$b" --version; done
-  command -v dotenv
-' >/dev/null || fail "npm CLIs"
-pass "npm CLIs at locked versions"
+  for c in atuin tmux nano mysql mysqldump playwright tsc tsx vite esbuild eslint prettier serve nodemon concurrently; do
+    if command -v "$c" >/dev/null; then echo "dropped CLI present: $c" >&2; exit 1; fi
+  done
+  test ! -e /opt/devtools/npm
+  ! python -c "import playwright" >/dev/null 2>&1
+' || fail "a dropped tool is still bundled"
+pass "dropped tools (atuin, tmux, nano, MySQL client, Playwright, npm CLIs) absent"
 
 docker run --rm "${hardening[@]}" --entrypoint python "${image}" -c '
 import importlib, subprocess, sys
@@ -456,10 +450,72 @@ got="$(in_scratch "${proj}" env TMPDIR=/tmp bash -c 'echo "$TMPDIR"')"
 got="$(in_scratch /workspace env -u TMPDIR bash -c 'echo "[${TMPDIR-}]"')"
 [[ "${got}" == "[]" ]] || fail "cwd /workspace (no project) set TMPDIR to '${got}'"
 ! in_scratch / test -e /workspace/.tmp || fail "/workspace/.tmp was created"
+# npm's cache must be usable in a sandboxed session: the image default
+# under $DSH_HOME is read-only there, so BASH_ENV relocates it without
+# creating anything (npm creates the cache), preferring $TMPDIR, then
+# $DSH_HOME, then $HOME/.npm (issue #451). A usable configured cache --
+# relative, ~/ or symlinked -- is kept; an unset variable is left to npm.
+got="$(in_scratch "${proj}" env -u TMPDIR bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /home/node/.dsh/npm-cache ]] || fail "uncaged NPM_CONFIG_CACHE is '${got}', expected the writable default"
+! in_scratch / test -e /home/node/.dsh/npm-cache || fail "BASH_ENV created the default npm cache directory"
+got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == "${proj}/.tmp/npm-cache" ]] || fail "unwritable NPM_CONFIG_CACHE gave '${got}', expected ${proj}/.tmp/npm-cache"
+! in_scratch "${proj}" test -e .tmp/npm-cache || fail "BASH_ENV created the TMPDIR npm cache directory"
+got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=rel-cache bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == "${proj}/rel-cache" ]] || fail "relative NPM_CONFIG_CACHE gave '${got}', expected ${proj}/rel-cache"
+! in_scratch "${proj}" test -e rel-cache || fail "BASH_ENV created the relative NPM_CONFIG_CACHE directory"
+in_scratch / sh -c "mkdir -p /workspace/npm-cache-target && ln -sfn /workspace/npm-cache-target /workspace/npm-cache-link && test -L /workspace/npm-cache-link" \
+  || fail "could not create the symlinked npm cache fixture"
+got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=/workspace/npm-cache-link bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /workspace/npm-cache-link ]] || fail "a symlinked NPM_CONFIG_CACHE was replaced by '${got}'"
+# At /workspace with no TMPDIR, $DSH_HOME/npm-cache is tried before $HOME/.npm.
+got="$(in_scratch /workspace env -u TMPDIR NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /home/node/.dsh/npm-cache ]] || fail "at /workspace, unwritable NPM_CONFIG_CACHE gave '${got}', expected the DSH_HOME fallback"
+! in_scratch / test -e /home/node/.dsh/npm-cache || fail "BASH_ENV created the DSH_HOME npm cache directory"
+in_scratch / mkdir -p /workspace/dsh-reloc
+got="$(in_scratch /workspace env -u TMPDIR DSH_HOME=/workspace/dsh-reloc NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /workspace/dsh-reloc/npm-cache ]] || fail "relocated DSH_HOME fallback gave '${got}', expected /workspace/dsh-reloc/npm-cache"
+! in_scratch / test -e /workspace/dsh-reloc/npm-cache || fail "BASH_ENV created the relocated DSH_HOME npm cache directory"
+# With DSH_HOME unwritable and no usable TMPDIR, $HOME/.npm is the fallback. In
+# a checkout it is created ignoring itself, even without .git/info, and no git
+# file is edited; nothing else may ever be visible to git there.
+npm_home=/workspace/npm-home
+npm_home_env=(env -u TMPDIR HOME="${npm_home}" DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only)
+in_scratch / sh -c "git init -q --template= ${npm_home} && test ! -e ${npm_home}/.git/info" \
+  || fail "could not prepare the git checkout for the \$HOME/.npm fallback test"
+got="$(in_scratch "${npm_home}" "${npm_home_env[@]}" bash -euo pipefail -c 'echo "$NPM_CONFIG_CACHE"; mkdir -p "$NPM_CONFIG_CACHE"; echo cache > "$NPM_CONFIG_CACHE/entry"' 2>&1)"
+[[ "${got}" == "${npm_home}/.npm" ]] || fail "at a checkout root, unwritable NPM_CONFIG_CACHE gave '${got}', expected the \$HOME/.npm fallback"
+in_scratch "${npm_home}" test -f .npm/entry || fail "the \$HOME/.npm cache entry was not written, so the next check proves nothing"
+[[ -z "$(in_scratch "${npm_home}" git status --porcelain --untracked-files=all)" ]] || fail "the \$HOME/.npm fallback is visible to git from its first use"
+! in_scratch "${npm_home}" test -e .git/info || fail "the \$HOME/.npm fallback edited the checkout's .git/info"
+# A missing cache is probed in its nearest parent, here the checkout's root,
+# with a directory: git lists files but never an empty directory.
+# The log comes from a shell function (this /workspace is noexec) around ours.
+in_scratch / sh -c "printf '%s\n' 'command() { if [ \"\$1\" = mktemp ]; then echo \"\$*\" >> /workspace/probe-log; fi; builtin command \"\$@\"; }' '. ${bash_env}' > /workspace/probe-env"
+in_scratch "${npm_home}" "${npm_home_env[@]}" NPM_CONFIG_CACHE=rel-cache BASH_ENV=/workspace/probe-env bash -c ':'
+got="$(in_scratch / grep -F "${npm_home}/.dsh-probe." /workspace/probe-log)" || fail "no probe was logged at the checkout root, so this check proves nothing"
+[[ "${got}" == "mktemp -d -- ${npm_home}/.dsh-probe.XXXXXXXXXX" ]] || fail "the cache probe at a checkout root is not a directory: '${got}'"
+[[ -z "$(in_scratch "${npm_home}" find . -name '.dsh-probe.*')" ]] || fail "BASH_ENV probes were left in ${npm_home}"
+# A committed .npm symlink is refused.
+in_scratch / sh -c "rm -r ${npm_home}/.npm && mkdir -p /workspace/npm-evil && ln -s /workspace/npm-evil ${npm_home}/.npm" || fail "could not prepare the symlinked .npm"
+got="$(in_scratch "${npm_home}" "${npm_home_env[@]}" bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /nonexistent/read-only ]] || fail "a symlinked \$HOME/.npm was accepted as the cache: '${got}'"
+[[ -z "$(in_scratch / ls -A /workspace/npm-evil)" ]] || fail "BASH_ENV wrote through a symlinked \$HOME/.npm"
+got="$(in_scratch /workspace env TMPDIR=/proc DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /workspace/.npm ]] || fail "with an unwritable TMPDIR, NPM_CONFIG_CACHE gave '${got}', expected /workspace/.npm"
+! in_scratch / test -e /workspace/.npm || fail "BASH_ENV created /workspace/.npm"
+# npm expands ${VAR} itself, so such a value must reach it unchanged.
+got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE='${HOME}/.npm-var' bash -c 'echo "$NPM_CONFIG_CACHE"; npm config get cache')"
+[[ "${got}" == $'${HOME}/.npm-var\n/workspace/.npm-var' ]] || fail "NPM_CONFIG_CACHE with \${HOME} gave '${got}'"
 # The root is $HOME (upstream: /workspace), not a hard-coded path.
 in_scratch / mkdir -p /workspace/alt-home/proj
 got="$(in_scratch /workspace/alt-home/proj env -u TMPDIR HOME=/workspace/alt-home bash -c 'echo "$TMPDIR"')"
 [[ "${got}" == /workspace/alt-home/proj/.tmp ]] || fail "with HOME=/workspace/alt-home, TMPDIR is '${got}', expected /workspace/alt-home/proj/.tmp"
+got="$(in_scratch /workspace/alt-home/proj env -u TMPDIR HOME=/workspace/alt-home NPM_CONFIG_CACHE='~/.npm-other' bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /workspace/alt-home/.npm-other ]] || fail "tilde NPM_CONFIG_CACHE gave '${got}', expected /workspace/alt-home/.npm-other"
+! in_scratch /workspace/alt-home test -e .npm-other || fail "BASH_ENV created the tilde NPM_CONFIG_CACHE directory"
+got="$(in_scratch /workspace/alt-home/proj env -u TMPDIR -u NPM_CONFIG_CACHE HOME=/workspace/alt-home bash -c 'echo "[${NPM_CONFIG_CACHE-}]"')"
+[[ "${got}" == "[]" ]] || fail "unset NPM_CONFIG_CACHE was changed to '${got}'"
 got="$(in_scratch "${proj}" env -u TMPDIR -u HOME bash -c 'echo "[${TMPDIR-}]"')"
 [[ "${got}" == "[]" ]] || fail "with HOME unset, TMPDIR is '${got}', expected unset"
 for wd in "${proj}" "${proj}/sub/dir" /workspace / /tmp; do
@@ -544,8 +600,6 @@ in_scratch / sh -c "
   git config user.email smoke@example.invalid
   git config user.name smoke
   printf 'package main\n' > main.go
-  printf 'export default [{ files: [\"**/*.js\"] }];\n' > eslint.config.mjs
-  printf 'export const ok = 1;\n' > ok.js
   git add . && git commit -qm init
 " || fail "could not prepare the origin repository for the Superagent BASH_ENV smoke test"
 sa_n=0
@@ -571,13 +625,13 @@ check_ticket_root() {   # <ticket root> [VAR=value...]: run from a fresh Ticket 
   got="$(in_scratch "${ticket}" env -u TMPDIR "$@" bash -c 'pnpm store path; pip cache dir; yarn cache dir' 2>&1)"
   [[ "${got}" == "${ticket_root}/.cache/pnpm/store/v"*$'\n'"${ticket_root}/.cache/pip"$'\n'"${ticket_root}/.cache/yarn/v"* ]] \
     || fail "pnpm's store and the pip and Yarn caches in a Ticket under ${ticket_root} are '${got}', expected them in ${ticket_root}/.cache"
-  in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'printf "const = ;\n" > "$TMPDIR/scratch.js"; eslint .' \
-    || fail "eslint . in a Ticket worktree under ${ticket_root} fails on a scratch file"
+  in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'printf "def (:\n" > "$TMPDIR/scratch.py"; flake8 .' \
+    || fail "flake8 . in a Ticket worktree under ${ticket_root} fails on a scratch file"
   # Control: the same file inside the checkout does fail it. It stays there, so
   # the git and ocr checks below also cover tools that write to .tmp by name.
-  ! in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'cp "$TMPDIR/scratch.js" .tmp/; eslint .' >/dev/null 2>&1 \
-    || fail "the control scratch file in ${ticket}/.tmp did not fail eslint, so the check above proves nothing"
-  in_scratch "${ticket}" test -e .tmp/scratch.js || fail "${ticket}/.tmp was not created"
+  ! in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'cp "$TMPDIR/scratch.py" .tmp/; flake8 .' >/dev/null 2>&1 \
+    || fail "the control scratch file in ${ticket}/.tmp did not fail flake8, so the check above proves nothing"
+  in_scratch "${ticket}" test -e .tmp/scratch.py || fail "${ticket}/.tmp was not created"
   for got in "${ticket}/.tmp" "${ticket_root}/.tmp" "${ticket_root}/.cache"; do
     [[ "$(in_scratch / tail -n 1 "${got}/.gitignore")" == '*' ]] || fail "${got}/.gitignore was not created with '*'"
   done
@@ -626,7 +680,7 @@ in_scratch / mkdir -p "${sa_reloc_ticket}/sub"
 got="$(in_scratch "${sa_reloc_ticket}/sub" env -u TMPDIR DSH_HOME="${sa_reloc_dsh}" bash -c 'echo "$TMPDIR"')"
 [[ "${got}" == "${sa_reloc_dsh}/state/superagent/work/.tmp/ticket-reloc" ]] || fail "with relocated DSH_HOME under \$HOME, TMPDIR is '${got}', expected ${sa_reloc_dsh}/state/superagent/work/.tmp/ticket-reloc"
 ! in_scratch / test -e "${sa_reloc_dsh}/.tmp" || fail "relocated DSH_HOME under \$HOME got ${sa_reloc_dsh}/.tmp instead of the ticket's"
-pass "BASH_ENV: a Ticket worktree under /workspace/.superagent-tickets, \$DSH_HOME/state/superagent/work or DSH_SUPERAGENT_TICKET_ROOT gets its own TMPDIR outside its checkout and shared pnpm, pip and Yarn caches in <ticket root>/.cache (eslint ., git status and ocr delegate preview clean, symlinks refused, relocated DSH_HOME works)"
+pass "BASH_ENV: a Ticket worktree under /workspace/.superagent-tickets, \$DSH_HOME/state/superagent/work or DSH_SUPERAGENT_TICKET_ROOT gets its own TMPDIR outside its checkout and shared pnpm, pip and Yarn caches in <ticket root>/.cache (flake8 ., git status and ocr delegate preview clean, symlinks refused, relocated DSH_HOME works)"
 
 # docs/install.md's recipe for users with their own BASH_ENV ("source ours from it",
 # "make your file safe under set -u"), exercised as written: an own file that
@@ -650,6 +704,17 @@ for own in safe bare; do
 done
 pass "own BASH_ENV that sources ours: TMPDIR=<project>/.tmp under bash -euo pipefail with an unset variable in play (docs/install.md recipe)"
 
+# npx works with a relocated project cache in every variant (including the
+# Landlock variants: the container is the same hardened read-only-root image,
+# and the cache lives in the project's git-ignored .tmp).
+in_scratch / sh -c "mkdir -p ${proj}/npx-pkg \
+  && printf '%s\n' '{\"name\":\"local-probe\",\"version\":\"1.0.0\"}' > ${proj}/npx-pkg/package.json \
+  && (cd ${proj}/npx-pkg && npm pack --silent --pack-destination . >/dev/null)" \
+  || fail "could not build the local npm package for the npx smoke test"
+got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=/nonexistent/read-only bash -c "npx --yes --offline --package=${proj}/npx-pkg/local-probe-1.0.0.tgz node -e 'console.log(\"npx-ok\")'")"
+[[ "${got}" == npx-ok ]] || fail "npx with a relocated cache in the hardened container printed '${got}'"
+pass "npx works with a relocated project cache in every variant"
+
 if [[ "${base_variant}" == bwrap ]]; then
   # The cage dsh-sandbox-local builds in workspace-write mode: read-only /,
   # fresh /tmp, only the session workspace bound writable.
@@ -666,6 +731,17 @@ if [[ "${base_variant}" == bwrap ]]; then
   got="$(proj="${sa_caged}" cage "${sa_caged}" 'echo "$TMPDIR"')"
   [[ "${got}" == "${sa_caged}/.tmp" ]] || fail "in a bwrap cage on a Ticket directory TMPDIR is '${got}', expected ${sa_caged}/.tmp"
   pass "bwrap cage: TMPDIR=<project>/.tmp (also for a Ticket) is writable and survives the next cage (its /tmp does not)"
+
+  # npx needs a writable npm cache; inside the cage the image's default under
+  # the Harness home is read-only, so BASH_ENV moves NPM_CONFIG_CACHE into the
+  # project's TMPDIR and npx runs (issue #451). The package is local, so the
+  # check needs no network. It runs `node` from the image rather than a bin
+  # installed in the cache: the smoke test's /workspace tmpfs is noexec.
+  got="$(cage "${proj}" 'echo "$NPM_CONFIG_CACHE"')"
+  [[ "${got}" == "${proj}/.tmp/npm-cache" ]] || fail "inside a bwrap cage NPM_CONFIG_CACHE is '${got}', expected ${proj}/.tmp/npm-cache"
+  got="$(cage "${proj}" "npx --yes --offline --package=${proj}/npx-pkg/local-probe-1.0.0.tgz node -e 'console.log(\"npx-ok\")'")"
+  [[ "${got}" == npx-ok ]] || fail "npx in the bwrap cage printed '${got}'"
+  pass "bwrap cage: NPM_CONFIG_CACHE moves into TMPDIR when the default is read-only, and npx works offline"
 
   # OCR delegate mode inside the agent's cage: read-only / (HOME=/workspace is
   # therefore read-only), a fresh /tmp, only the project writable. It writes
@@ -738,7 +814,10 @@ start() {  # start <name> <docker run args...> [-- <extra dsh web args>]; prints
 free_port() {  # a loopback port nothing listens on, in bash alone (no node or python on the host)
   local p
   for _ in $(seq 1 100); do
-    p=$(( 20000 + RANDOM % 40000 ))
+    # 20000-32767: below Linux's default ephemeral range (32768-60999), so a
+    # transient outbound socket cannot already own the port we pick. Relies on
+    # the host keeping the default ip_local_port_range.
+    p=$(( 20000 + RANDOM % (32768 - 20000) ))
     (exec 3<>"/dev/tcp/127.0.0.1/${p}") 2>/dev/null || { printf '%s\n' "${p}"; return 0; }
   done
   fail "no free loopback port found"
@@ -791,7 +870,7 @@ code="$(curl --silent --max-time 15 --output /dev/null --write-out '%{http_code}
 pass "dsh web: authenticated GET / returns 200"
 
 # Desktop stack (compose.yaml healthcheck: noVNC :6080 and Chromium CDP :9222)
-# and Playwright connectOverCDP under production hardening (read-only rootfs,
+# and a CDP WebSocket handshake under production hardening (read-only rootfs,
 # noexec /tmp). The superagent variant strips Chromium and desktop completely,
 # so neither port may listen and DSH_DESKTOP_ENABLED=1 must refuse to start.
 if [[ "${variant}" == superagent ]]; then
@@ -818,15 +897,24 @@ else
     sleep 1
   done
   (( desktop_ok == 1 )) || fail "desktop stack (noVNC :6080 / Chromium CDP :9222) did not become ready within 30s"
-  in_container "${main}" 'NODE_PATH=/opt/devtools/npm/node_modules node -e "
+  in_container "${main}" 'node -e "
     (async () => {
-      const { chromium } = require(\"playwright\");
-      const browser = await chromium.connectOverCDP(\"http://127.0.0.1:9222\");
-      if (!browser.version()) process.exit(1);
-      await browser.close();
+      const v = await (await fetch(\"http://127.0.0.1:9222/json/version\")).json();
+      const ws = new WebSocket(v.webSocketDebuggerUrl);
+      const product = await new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error(\"timeout\")), 10000);
+        ws.addEventListener(\"open\", () => ws.send(JSON.stringify({ id: 1, method: \"Browser.getVersion\" })));
+        ws.addEventListener(\"message\", (e) => {
+          const m = JSON.parse(e.data);
+          if (m.id === 1) { clearTimeout(t); resolve(m.result && m.result.product); }
+        });
+        ws.addEventListener(\"error\", () => { clearTimeout(t); reject(new Error(\"ws error\")); });
+      });
+      ws.close();
+      if (!product) process.exit(1);
     })().catch((e) => { console.error(e); process.exit(1); });
-  "' || fail "Playwright connectOverCDP to http://127.0.0.1:9222 failed under production hardening"
-  pass "desktop stack (noVNC :6080, Chromium CDP :9222) ready and Playwright connectOverCDP works"
+  "' || fail "CDP WebSocket handshake to http://127.0.0.1:9222 failed under production hardening"
+  pass "desktop stack (noVNC :6080, Chromium CDP :9222) ready and the CDP WebSocket handshake works"
 fi
 
 # The cross-site page-load patch (Dockerfile; docs/remote-browser.md). A top-level page
@@ -1789,7 +1877,10 @@ pass "dsh-oidc-login configured: all entries active, / is dsh's sign-in (401), p
 # http:// (a bare host matches only an https:// Origin). Pocket ID itself is
 # passkey-only (WebAuthn) and is not driven.
 oidc_live="dsh-augmented-smoke-oidc-live-${suffix}"
-oidc_provider_port=39999
+# Both mock ports sit below Linux's default ephemeral range (32768-60999): a
+# fixed port inside it can be taken by an outbound connection's ephemeral
+# socket, making the in-container listen fail with EADDRINUSE (seen in CI).
+oidc_provider_port=29999
 oidc_secret_file="$(make_tmp dsh-augmented-smoke-oidc-secret)"
 printf '%s\n' 'smoke-secret' > "${oidc_secret_file}"
 chmod 0644 "${oidc_secret_file}"
@@ -1817,7 +1908,7 @@ pass "dsh-oidc-login: real OIDC sign-in via CLIENT_SECRET_FILE, cross-site callb
 # Superagent variant: the GitHub session must also be an owner for the panel API
 # on DSH_SUPERAGENT_TRUSTED_HOSTS.
 gh_live="dsh-augmented-smoke-github-live-${suffix}"
-gh_mock_port=39998
+gh_mock_port=29998
 gh_secret_file="$(make_tmp dsh-augmented-smoke-github-secret)"
 printf '%s\n' 'smoke-github-secret' > "${gh_secret_file}"
 chmod 0644 "${gh_secret_file}"

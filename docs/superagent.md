@@ -285,7 +285,7 @@ the plugin's default. With `DSH_SUPERAGENT_REPO_DIR=/workspace` the root lies
 inside the checkout: add `.superagent-tickets/` to its `.git/info/exclude`.
 
 An Executor's shell gets `TMPDIR=<ticket root>/.tmp/<ticket>`, outside the
-checkout so that repo-wide linters such as `eslint .` do not scan scratch
+checkout so that repo-wide linters such as `flake8 .` do not scan scratch
 files, when its Ticket lives under one of the roots above: the seeded one, the
 plugin's default, or `DSH_SUPERAGENT_TICKET_ROOT`. Nothing deletes it with the
 Ticket's worktree: remove both together. A sandboxed Session opened in a
@@ -748,9 +748,10 @@ Run the commands from the stack's checkout, with its `COMPOSE_FILE` (see
 ## Browsing through an isolated sidecar
 
 Because the `superagent` image has no Chromium, `chromium-docker`, or Xvfb/noVNC
-desktop, **Playwright and browser tests inside a project cannot launch a local
-browser out of the box**. Executors that need to render pages, take PR
-screenshots, or run browser tests connect to an isolated browser sidecar over
+desktop, and Playwright is not preinstalled, **browser tests inside a project
+cannot launch a local browser out of the box**. Executors that need to render
+pages, take PR screenshots, or run browser tests install Playwright in the
+project (Node or a Python venv) and connect to an isolated browser sidecar over
 Chrome DevTools Protocol (`connectOverCDP` in Node, `connect_over_cdp` in
 Python). The image sets `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` and
 `PLAYWRIGHT_BROWSERS_PATH=0`, but an Executor can still download a browser into

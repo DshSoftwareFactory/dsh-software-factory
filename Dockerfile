@@ -21,9 +21,9 @@
 #   1. three guarded patches to dsh: the SameSite=Lax session cookie,
 #      cross-site page loads through dsh's request-source fence, and
 #      job_output wait-timeout visibility;
-#   2. developer tooling: apt tools, release binaries, npm CLIs and a Python
-#      venv (README.md "Developer tools"; AI CLIs are out of scope), on top of
-#      what upstream already ships;
+#   2. developer tooling: apt tools, release binaries and a Python venv
+#      (README.md "Developer tools"; AI CLIs are out of scope), on top of what
+#      upstream already ships;
 #   3. dsh plugins pre-installed in a seed `web` profile (tools/dsh-plugins),
 #      and upstream's bundled @dsh-software-factory/dsh-always-on switched on
 #      (DSH_ALWAYS_ON=1; upstream ships it off);
@@ -51,8 +51,8 @@ ARG VARIANT=default
 # codeload tarball of that commit: `python3 scripts/refresh-checksums.py
 # --tool dsh-superagent` recomputes it (Renovate runs it on every bump).
 # renovate-git-refs: depName=dsh-superagent packageName=https://github.com/DshSoftwareFactory/dsh-superagent-prototype branch=augmented
-ARG SUPERAGENT_REVISION=791ccb5a6fd136232133a265832d940efdaab5d3
-ARG SUPERAGENT_SHA256=a2053b2edf7a1b7875e4f024f11487bec1b5f1be0f19353a20f3ed6559578a69
+ARG SUPERAGENT_REVISION=ce6b55e24a8a812026e19cdfc68cc7e7bbbd88d4
+ARG SUPERAGENT_SHA256=7fb87bd989d73176af63693818132330f4b3e3784aa40aae41f32dd3f6572b7a
 # Where the superagent variant puts the plugin and its defaults (defaults.json,
 # source.txt); scripts/augmented-entrypoint, smoke.sh and write-manifest.sh
 # name the same paths.
@@ -174,8 +174,8 @@ FROM friction-for-${VARIANT} AS friction-log
 # ---------- Release binaries (checksum-pinned, parallel per-tool stages) -----
 # Each tool builds in its own sibling stage FROM base-${VARIANT} (reusing the
 # variant's already-pulled base image with zero extra pulls), so BuildKit
-# fetches all four concurrently and bumping one tool (e.g. weekly ocr) never
-# invalidates the other binaries, apt, npm, the Python venv, or the seed profile.
+# fetches all three concurrently and bumping one tool (e.g. weekly ocr) never
+# invalidates the other binaries, apt, the Python venv, or the seed profile.
 # gh and glab are not here: upstream ships both (since 0.2.3-alpha.3-r3,
 # checksum-pinned, with GH_CONFIG_DIR / GLAB_CONFIG_DIR under the Harness
 # home); the contract step below asserts they are still on PATH.
@@ -219,30 +219,6 @@ RUN set -eux; \
     test "$(/tmp/out/fzf --version | awk '{print $1}')" = "${FZF_VERSION}"
 
 # hadolint ignore=DL3006
-FROM base-${VARIANT} AS tool-atuin
-ARG TARGETARCH
-# renovate: datasource=github-releases depName=atuinsh/atuin
-ARG ATUIN_VERSION=18.29.0
-ARG ATUIN_SHA256_AMD64=69b19c4b4eed11dcea413d1b43364cb0b31b649b9fc82ebd16d55b1f7e03eb74
-ARG ATUIN_SHA256_ARM64=1bd68ef35b39188d004664b5a66227f7fe2c73b599fdf5b4dfca0589fccd7b3c
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-ENV BASH_ENV=
-RUN set -eux; \
-    case "${TARGETARCH}" in \
-      amd64) sha="${ATUIN_SHA256_AMD64}"; atuin_target=x86_64-unknown-linux-musl ;; \
-      arm64) sha="${ATUIN_SHA256_ARM64}"; atuin_target=aarch64-unknown-linux-musl ;; \
-      *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    tmp="$(mktemp -d)"; mkdir -p /tmp/out; \
-    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --connect-timeout 20 \
-      --output "${tmp}/atuin.tgz" "https://github.com/atuinsh/atuin/releases/download/v${ATUIN_VERSION}/atuin-${atuin_target}.tar.gz"; \
-    echo "${sha}  ${tmp}/atuin.tgz" | sha256sum --check --strict -; \
-    tar -xzf "${tmp}/atuin.tgz" -C "${tmp}"; \
-    install -m 0755 "${tmp}/atuin-${atuin_target}/atuin" /tmp/out/atuin; \
-    rm -rf "${tmp}"; \
-    /tmp/out/atuin --version | grep -F "${ATUIN_VERSION}"
-
-# hadolint ignore=DL3006
 FROM base-${VARIANT} AS tool-ocr
 ARG TARGETARCH
 # renovate: datasource=github-releases depName=alibaba/open-code-review
@@ -259,28 +235,6 @@ RUN set -eux; \
     echo "${sha}  /tmp/out/ocr" | sha256sum --check --strict -; \
     chmod 0755 /tmp/out/ocr; \
     /tmp/out/ocr --version | grep -F "v${OCR_VERSION}"
-
-# ---------- npm developer CLIs (parallel sibling stage) ---------------------
-# A locked project under /opt/devtools/npm instead of `npm i -g`, so Renovate
-# manages exact versions and the lockfile. Install scripts are governed by the
-# allowScripts policy in tools/npm/package.json. No AI CLIs, and no pnpm
-# (upstream pins its own for `dsh plugin`).
-# hadolint ignore=DL3006
-FROM base-${VARIANT} AS tools-npm
-USER root
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-ENV BASH_ENV=
-RUN install -d -o node -g node /opt/devtools/npm
-USER node
-COPY --chown=node:node tools/npm/package.json tools/npm/package-lock.json /opt/devtools/npm/
-WORKDIR /opt/devtools/npm
-RUN set -eux; \
-    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --omit=dev --no-audit --no-fund \
-      --cache /tmp/npm-cache --strict-allow-scripts; \
-    rm -rf /tmp/npm-cache; \
-    for b in playwright tsc tsx vite esbuild eslint prettier serve nodemon concurrently dotenv; do \
-      test -x "node_modules/.bin/$b" || { echo "missing npm bin: $b" >&2; exit 1; }; \
-    done
 
 # ---------- Base patches and Debian developer packages ----------------------
 # BuildKit only builds the stage VARIANT selects. Kept free of ARG VARIANT so
@@ -379,7 +333,6 @@ RUN set -eux; \
     apt-get update; \
     apt-get install --yes --no-install-recommends \
       bat \
-      default-mysql-client \
       dnsutils \
       docker-buildx \
       docker-cli \
@@ -389,7 +342,6 @@ RUN set -eux; \
       htop \
       iproute2 \
       lsof \
-      nano \
       pkg-config \
       postgresql-client \
       python3-venv \
@@ -397,7 +349,6 @@ RUN set -eux; \
       shellcheck \
       sqlite3 \
       strace \
-      tmux \
       tree; \
     rm -rf /var/lib/apt/lists/*; \
     ln -sf /usr/bin/fdfind /usr/local/bin/fd; \
@@ -406,7 +357,7 @@ RUN set -eux; \
 # ---------- Python libraries (venv, sibling stage) --------------------------
 # Built in its own stage FROM patched-base (which already has python3-venv),
 # so bumping tools/python/requirements.txt never invalidates the seed profile,
-# superagent, npm CLIs, or release binaries.
+# superagent or release binaries.
 # On PATH after upstream's: `python` and `pip` are the venv, `python3` stays
 # upstream's bare interpreter (agents/AGENTS.md tells the model).
 FROM patched-base AS tools-python
@@ -479,7 +430,7 @@ RUN set -eux; \
 # VARIANT=superagent only (the other variants copy nothing and assert so).
 # Placed before the seed profile (which links /opt/dsh-superagent) and before
 # the independent tool copies below, so a fork bump never invalidates apt,
-# release binaries, npm CLIs, or the Python venv.
+# release binaries or the Python venv.
 # Chromium, chromium-docker and the Xvfb/noVNC desktop stack are removed here:
 # superagent Executors read untrusted issues/PRs, so the image ships no
 # --no-sandbox browser (issue #310; browsing comes from an optional isolated
@@ -572,14 +523,12 @@ RUN set -eux; \
 USER root
 
 # ---------- Independent tool layers (copied after seed profile) --------------
-# Nothing above uses these, so a bump to npm, Python, or any single release
-# binary only copies its layer and regenerates MANIFEST.txt.
+# Nothing above uses these, so a bump to Python or any single release binary
+# only copies its layer and regenerates MANIFEST.txt.
 COPY --from=tools-python --chown=root:root /opt/devtools/venv /opt/devtools/venv
 COPY --from=tools-python --chown=root:root /opt/devtools/python /opt/devtools/python
-COPY --from=tools-npm --chown=root:root /opt/devtools/npm /opt/devtools/npm
 COPY --from=tool-yq --chown=root:root /tmp/out/yq /usr/local/bin/yq
 COPY --from=tool-fzf --chown=root:root /tmp/out/fzf /usr/local/bin/fzf
-COPY --from=tool-atuin --chown=root:root /tmp/out/atuin /usr/local/bin/atuin
 # ocr runs through a wrapper that gives it a writable sessions location when
 # $OCR_HOME is read-only (scripts/augmented-ocr, issue #400).
 COPY --from=tool-ocr --chown=root:root /tmp/out/ocr /usr/local/lib/deepseek-harness-augmented/ocr
@@ -643,11 +592,10 @@ COPY scripts/augmented-bash-env ${BASH_ENV_SCRIPT}
 
 # Upstream binaries (dsh, pnpm, node, python3, chromium) keep precedence:
 # devtools are appended to PATH, never prepended.
-ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/devtools/npm/node_modules/.bin:/opt/devtools/venv/bin \
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/devtools/venv/bin \
     DSH_AGENTS_HOME=/opt/deepseek-harness-augmented/agents \
     PLAYWRIGHT_BROWSERS_PATH=0 \
-    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
-    BASH_ENV=${BASH_ENV_SCRIPT}
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 # Upstream bundles @dsh-software-factory/dsh-always-on (Download / Show files / Edit,
 # Files-tree management, no "Open in <app>") but ships it off (DSH_ALWAYS_ON=0).
@@ -662,13 +610,17 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/augmented-entrypoint /usr/local/bin/ocr /usr/local/lib/deepseek-harness-augmented/write-manifest.sh; \
     sh -n /usr/local/bin/augmented-entrypoint; \
     sh -n /usr/local/bin/ocr; \
-    chmod 0644 "${BASH_ENV}"; \
-    bash -n "${BASH_ENV}"; \
+    chmod 0644 "${BASH_ENV_SCRIPT}"; \
+    bash -n "${BASH_ENV_SCRIPT}"; \
     base_variant="${VARIANT}"; [ "${VARIANT}" != superagent ] || base_variant=bwrap; \
     case "${base_variant}" in default) base="${BASE_DEFAULT}" ;; bwrap) base="${BASE_BWRAP}" ;; ungoogled) base="${BASE_UNGOOGLED}" ;; esac; \
     BASE_IMAGE="${base}" VARIANT="${VARIANT}" SEED_DIR="${SEED_DIR}" \
       /usr/local/lib/deepseek-harness-augmented/write-manifest.sh > /opt/devtools/MANIFEST.txt; \
     test -s /opt/devtools/MANIFEST.txt
+
+# BASH_ENV is set only after the build steps: any build-time bash would
+# otherwise source it (and create $DSH_HOME/npm-cache while probing the cache).
+ENV BASH_ENV=${BASH_ENV_SCRIPT}
 
 USER node
 WORKDIR /workspace
