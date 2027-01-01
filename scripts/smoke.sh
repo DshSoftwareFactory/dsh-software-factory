@@ -728,7 +728,10 @@ start() {  # start <name> <docker run args...> [-- <extra dsh web args>]; prints
 free_port() {  # a loopback port nothing listens on, in bash alone (no node or python on the host)
   local p
   for _ in $(seq 1 100); do
-    p=$(( 20000 + RANDOM % 12768 ))
+    # 20000-32767: below Linux's default ephemeral range (32768-60999), so a
+    # transient outbound socket cannot already own the port we pick. Relies on
+    # the host keeping the default ip_local_port_range.
+    p=$(( 20000 + RANDOM % (32768 - 20000) ))
     (exec 3<>"/dev/tcp/127.0.0.1/${p}") 2>/dev/null || { printf '%s\n' "${p}"; return 0; }
   done
   fail "no free loopback port found"
