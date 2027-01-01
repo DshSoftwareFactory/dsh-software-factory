@@ -21,7 +21,9 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, request } from 'node:http';
 
-const mockPort = Number(process.env.GITHUB_MOCK_PORT ?? 39998);
+// Below Linux's default ephemeral range (32768-60999), so a transient
+// outbound connection cannot occupy it (EADDRINUSE in CI).
+const mockPort = Number(process.env.GITHUB_MOCK_PORT ?? 29998);
 const dshPort = Number(process.env.DSH_PORT ?? 3080);
 const publicHost = process.env.GITHUB_PUBLIC_HOST ?? 'dsh.smoke.test';
 const publicUrl = `https://${publicHost}`;

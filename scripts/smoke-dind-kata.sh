@@ -242,16 +242,19 @@ inner_reaches() {
 # `docker run`, `--network host` or nc. The listener runs in the dind guest on
 # the host network, so it is reached by loopback from a host-network container
 # and by the bridge gateway (a local address of dind) from a bridge container.
-in_harness 'docker run -d --rm --name smoke-nc-listener --network host alpine:3 nc -lk -p 39001 -e /bin/true >/dev/null'
+# Below Linux's default ephemeral range (32768-60999), so no outbound socket
+# can already own the listener port.
+listener_port=29001
+in_harness "docker run -d --rm --name smoke-nc-listener --network host alpine:3 nc -lk -p ${listener_port} -e /bin/true >/dev/null"
 for _ in $(seq 1 20); do
-  in_harness 'docker run --rm --network host alpine:3 nc -z -w 2 127.0.0.1 39001' >/dev/null 2>&1 && break
+  in_harness "docker run --rm --network host alpine:3 nc -z -w 2 127.0.0.1 ${listener_port}" >/dev/null 2>&1 && break
   sleep 1
 done
 bridge_gw="$(in_harness "docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'")"
 [[ -n "${bridge_gw}" ]] || fail "could not determine dind's inner bridge gateway"
-[[ "$(inner_reaches host 127.0.0.1 39001)" == REACHED ]] \
+[[ "$(inner_reaches host 127.0.0.1 "${listener_port}")" == REACHED ]] \
   || fail "control: a --network host inner container could not reach a local listener"
-[[ "$(inner_reaches bridge "${bridge_gw}" 39001)" == REACHED ]] \
+[[ "$(inner_reaches bridge "${bridge_gw}" "${listener_port}")" == REACHED ]] \
   || fail "control: a bridge inner container could not reach dind's local listener at ${bridge_gw}"
 in_harness 'docker rm -f smoke-nc-listener >/dev/null'
 

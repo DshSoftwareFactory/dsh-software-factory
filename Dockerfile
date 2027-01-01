@@ -40,19 +40,19 @@
 # scripts/static-check.sh enforces it and Renovate bumps them as one group.
 # The superagent variant is built FROM BASE_BWRAP.
 # renovate: datasource=docker depName=upstream-default packageName=runzhliu/deepseek-harness
-ARG BASE_DEFAULT=docker.io/runzhliu/deepseek-harness:0.4.0-rc.1-r2@sha256:73a7494cbafb5fb97101a110b96f9e104f0b69fc17e48793a6cd3f72b5768cf9
+ARG BASE_DEFAULT=docker.io/runzhliu/deepseek-harness:0.4.1-alpha.1-r2@sha256:34923f607b78181422b8cf7a1411b887a296ad3192db49ac85619f26c26747dc
 # renovate: datasource=docker depName=upstream-bwrap packageName=runzhliu/deepseek-harness
-ARG BASE_BWRAP=docker.io/runzhliu/deepseek-harness:0.4.0-rc.1-r2-bwrap.1@sha256:cf9956e2d9569e7953c12484ec9a7424bef3b645c8eb89dbf94141808618cdf0
+ARG BASE_BWRAP=docker.io/runzhliu/deepseek-harness:0.4.1-alpha.1-r2-bwrap.1@sha256:10dac35c88ce245bce47237e27412092791456bc35400df7030b1b86cdfa9adf
 # renovate: datasource=docker depName=upstream-ungoogled packageName=runzhliu/deepseek-harness
-ARG BASE_UNGOOGLED=docker.io/runzhliu/deepseek-harness:0.4.0-rc.1-r2-ungoogled.1@sha256:2767050ba520e228a1cdf79caa079b22483118d2674558aa17b2200f3e8bc2cc
+ARG BASE_UNGOOGLED=docker.io/runzhliu/deepseek-harness:0.4.1-alpha.1-r2-ungoogled.1@sha256:849c51dc08d37b697df505729730a3685c075ffb57de07bf399ce5b7da02cfa0
 ARG VARIANT=default
 # The superagent variant's plugin: our fork of the DSH Super Agent prototype at
 # a commit of its `augmented` branch. SUPERAGENT_SHA256 is the sha256 of the
 # codeload tarball of that commit: `python3 scripts/refresh-checksums.py
 # --tool dsh-superagent` recomputes it (Renovate runs it on every bump).
 # renovate-git-refs: depName=dsh-superagent packageName=https://github.com/DshSoftwareFactory/dsh-superagent-prototype branch=augmented
-ARG SUPERAGENT_REVISION=791ccb5a6fd136232133a265832d940efdaab5d3
-ARG SUPERAGENT_SHA256=a2053b2edf7a1b7875e4f024f11487bec1b5f1be0f19353a20f3ed6559578a69
+ARG SUPERAGENT_REVISION=ce6b55e24a8a812026e19cdfc68cc7e7bbbd88d4
+ARG SUPERAGENT_SHA256=7fb87bd989d73176af63693818132330f4b3e3784aa40aae41f32dd3f6572b7a
 # Where the superagent variant puts the plugin and its defaults (defaults.json,
 # source.txt); scripts/augmented-entrypoint, smoke.sh and write-manifest.sh
 # name the same paths.
