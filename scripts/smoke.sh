@@ -490,6 +490,18 @@ in_scratch / sh -c 'mkdir -p /workspace/npm-home/.npm && echo cache > /workspace
 in_scratch /workspace/npm-home env -u TMPDIR HOME=/workspace/npm-home DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only bash -c ':'
 [[ "$(in_scratch / tail -n 1 /workspace/npm-home/.npm/.gitignore)" == '*' ]] || fail "the \$HOME/.npm fallback did not get a self-ignoring .gitignore"
 [[ -z "$(in_scratch /workspace/npm-home git status --porcelain --untracked-files=all)" ]] || fail "the \$HOME/.npm fallback is still visible to git after its .gitignore"
+# A last pattern without a newline survives, .npm/ is added only once, and an
+# exclude file that cannot be written or read is skipped silently.
+npm_home_env=(env -u TMPDIR HOME=/workspace/npm-home DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only)
+in_scratch /workspace/npm-home sh -c 'printf "first\nsecret.txt" > .git/info/exclude' || fail "could not write the exclude fixture"
+for _ in 1 2; do in_scratch /workspace/npm-home "${npm_home_env[@]}" bash -c ':'; done
+got="$(in_scratch /workspace/npm-home cat .git/info/exclude)"
+[[ "${got}" == $'first\nsecret.txt\n.npm/' ]] || fail "adding .npm/ to an exclude file without a final newline gave '${got}'"
+for mode in 444 000; do
+  in_scratch /workspace/npm-home sh -c "chmod 644 .git/info/exclude && echo first > .git/info/exclude && chmod ${mode} .git/info/exclude" || fail "could not prepare the mode ${mode} exclude file"
+  out="$(in_scratch /workspace/npm-home "${npm_home_env[@]}" bash -euo pipefail -c ':' 2>&1)" || fail "BASH_ENV script fails with a mode ${mode} .git/info/exclude"
+  [[ -z "${out}" ]] || fail "BASH_ENV script printed output with a mode ${mode} .git/info/exclude: ${out}"
+done
 got="$(in_scratch /workspace env TMPDIR=/proc DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
 [[ "${got}" == /workspace/.npm ]] || fail "with an unwritable TMPDIR, NPM_CONFIG_CACHE gave '${got}', expected /workspace/.npm"
 ! in_scratch / test -e /workspace/.npm || fail "BASH_ENV created /workspace/.npm"

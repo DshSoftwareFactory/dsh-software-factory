@@ -155,7 +155,9 @@ __dsh_tmp_ignore() {
 }
 
 # Add `.npm/` to the checkout's local exclude so a fallback cache is ignored
-# before npm creates the directory. Never creates the directory itself.
+# before npm creates the directory. Never creates the directory itself. A last
+# line without a newline is completed first, so the user's pattern survives. The
+# braces silence a failing redirection too (an unreadable or read-only file).
 __dsh_git_ignore_npm() {
   __dsh_git_exclude=
   if [ -d "${HOME%/}/.git" ]; then
@@ -170,10 +172,11 @@ __dsh_git_ignore_npm() {
     esac
   fi
   [ -n "$__dsh_git_exclude" ] && [ -f "$__dsh_git_exclude" ] || return 0
-  while IFS= read -r __dsh_line || [ -n "$__dsh_line" ]; do
-    [ "$__dsh_line" = ".npm/" ] && return 0
-  done < "$__dsh_git_exclude"
-  printf '%s\n' '.npm/' >> "$__dsh_git_exclude" 2>/dev/null || :
+  __dsh_git_nl=
+  { while IFS= read -r __dsh_line || { [ -n "$__dsh_line" ] && __dsh_git_nl=$'\n'; }; do
+      if [ "$__dsh_line" = ".npm/" ]; then return 0; fi
+    done < "$__dsh_git_exclude"; } 2>/dev/null || return 0
+  { printf '%s.npm/\n' "$__dsh_git_nl" >> "$__dsh_git_exclude"; } 2>/dev/null || :
 }
 
 if ! { [ -d "${TMPDIR:-}" ] && [ -w "${TMPDIR:-}" ]; }; then
@@ -277,7 +280,7 @@ fi
 unset -f __dsh_tmp_mkdir __dsh_tmp_use __dsh_tmp_ignore __dsh_dir_writable \
   __dsh_npm_cache_usable __dsh_npm_cache_fallback_usable __dsh_git_ignore_npm
 unset __dsh_tmp_dsh __dsh_tmp_home __dsh_tmp_cand __dsh_tmp_root __dsh_tmp_rest __dsh_tmp_dir __dsh_tmp_probe __dsh_tmp_ticket \
-  __dsh_npm_cache __dsh_npm_anc __dsh_npm_rel __dsh_git_exclude __dsh_line
+  __dsh_npm_cache __dsh_npm_anc __dsh_npm_rel __dsh_git_exclude __dsh_git_nl __dsh_line
 case $__dsh_tmp_flags in
   *x*) unset __dsh_tmp_flags; set -x ;;
   *) unset __dsh_tmp_flags ;;
