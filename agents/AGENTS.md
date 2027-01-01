@@ -101,6 +101,13 @@ Prefer these to writing ad-hoc scripts. Check versions with `--version`.
 
 ## Installing more
 
+- A Superagent ticket directory is a fresh git worktree: only tracked files, no
+  installed dependencies. Before running the project's checks, install them
+  there as the repository's instructions or lockfile say (`npm ci`,
+  `CI=true pnpm install --frozen-lockfile`, a new `.venv`, …). Never symlink or
+  copy them from another checkout: installing through a symlink empties the
+  other one. Without them, a global `tsc` or `eslint` of another version runs
+  instead of the project's.
 - Node: install per project (`npm install <pkg>`, `npx <pkg>`), never `-g`.
 - Python: a project venv, as above.
 - System packages: not possible at runtime. Tell the user what is missing

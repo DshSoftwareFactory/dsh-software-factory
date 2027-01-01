@@ -293,6 +293,36 @@ Ticket's directory cannot write there and gets `<ticket>/.tmp`. A root set only 
 panel or in the seed file's `executor.directory` is not recognized (#375):
 Tickets there may share one `.tmp` or get no `TMPDIR` at all.
 
+#### Project dependencies
+
+A new Ticket directory has only the files git tracks: no `node_modules`,
+`.venv` or other installed dependencies. The image's `AGENTS.md` tells the
+Executor to install them in the Ticket, as the repository's instructions or
+lockfile say. Tickets share only the download caches: npm's is in the Harness
+home, and pnpm's store and pip's cache are in `<ticket root>/.cache` for the
+ticket roots above. Deleting that folder while no Ticket is running is safe.
+Set `PNPM_HOME` or `PIP_CACHE_DIR` on the container to put them elsewhere.
+
+If every Ticket needs the dependencies, the prepare command can install them.
+`DSH_SUPERAGENT_PREPARE_COMMAND` replaces the whole default command and only
+seeds a fresh volume; otherwise edit **Execution → Prepare command** in the
+panel. Keep the two `git` lines and add one:
+
+```sh
+git -C /workspace/<repo> fetch … &&
+git -C /workspace/<repo> worktree add … &&
+{ (cd "$DSH_SUPERAGENT_DIR" && bash -c 'npm ci') || true; }
+```
+
+- `bash -c` loads the same cache settings as the Executor's shell. With plain
+  `sh`, pnpm would use another store, and the Executor's next `pnpm install`
+  would stop at a prompt.
+- `|| true` keeps a failed install from failing the Ticket: the Executor can
+  install again.
+- The whole command has 10 minutes, and the Ticket holds a worker slot meanwhile.
+- For a Ticket about a pull request, this runs the install scripts of that
+  pull request's branch before the Executor has looked at it.
+
 Like every declarative setting, this only seeds a fresh volume. To move an
 existing deployment, see
 [Moving the ticket directory root](#moving-the-ticket-directory-root).
