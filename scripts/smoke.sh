@@ -1779,7 +1779,10 @@ pass "dsh-oidc-login configured: all entries active, / is dsh's sign-in (401), p
 # http:// (a bare host matches only an https:// Origin). Pocket ID itself is
 # passkey-only (WebAuthn) and is not driven.
 oidc_live="dsh-augmented-smoke-oidc-live-${suffix}"
-oidc_provider_port=39999
+# Both mock ports sit below Linux's default ephemeral range (32768-60999): a
+# fixed port inside it can be taken by an outbound connection's ephemeral
+# socket, making the in-container listen fail with EADDRINUSE (seen in CI).
+oidc_provider_port=29999
 oidc_secret_file="$(make_tmp dsh-augmented-smoke-oidc-secret)"
 printf '%s\n' 'smoke-secret' > "${oidc_secret_file}"
 chmod 0644 "${oidc_secret_file}"
@@ -1807,7 +1810,7 @@ pass "dsh-oidc-login: real OIDC sign-in via CLIENT_SECRET_FILE, cross-site callb
 # Superagent variant: the GitHub session must also be an owner for the panel API
 # on DSH_SUPERAGENT_TRUSTED_HOSTS.
 gh_live="dsh-augmented-smoke-github-live-${suffix}"
-gh_mock_port=39998
+gh_mock_port=29998
 gh_secret_file="$(make_tmp dsh-augmented-smoke-github-secret)"
 printf '%s\n' 'smoke-github-secret' > "${gh_secret_file}"
 chmod 0644 "${gh_secret_file}"
