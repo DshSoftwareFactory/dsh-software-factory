@@ -476,35 +476,37 @@ in_scratch / mkdir -p /workspace/dsh-reloc
 got="$(in_scratch /workspace env -u TMPDIR DSH_HOME=/workspace/dsh-reloc NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
 [[ "${got}" == /workspace/dsh-reloc/npm-cache ]] || fail "relocated DSH_HOME fallback gave '${got}', expected /workspace/dsh-reloc/npm-cache"
 ! in_scratch / test -e /workspace/dsh-reloc/npm-cache || fail "BASH_ENV created the relocated DSH_HOME npm cache directory"
-# With DSH_HOME unwritable and no usable TMPDIR, $HOME/.npm is the fallback;
-# at a checkout it is ignored through the repository's local exclude before
-# npm creates it, and a .gitignore is added once it exists.
-in_scratch / sh -c 'mkdir -p /workspace/npm-home && cd /workspace/npm-home && git init -q && git config user.email smoke@example.invalid && git config user.name smoke' \
+# With DSH_HOME unwritable and no usable TMPDIR, $HOME/.npm is the fallback. In
+# a checkout it is created ignoring itself, even without .git/info, and no git
+# file is edited; nothing else may ever be visible to git there.
+npm_home=/workspace/npm-home
+npm_home_env=(env -u TMPDIR HOME="${npm_home}" DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only)
+in_scratch / sh -c "git init -q --template= ${npm_home} && test ! -e ${npm_home}/.git/info" \
   || fail "could not prepare the git checkout for the \$HOME/.npm fallback test"
-got="$(in_scratch /workspace/npm-home env -u TMPDIR HOME=/workspace/npm-home DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
-[[ "${got}" == /workspace/npm-home/.npm ]] || fail "at a checkout root, unwritable NPM_CONFIG_CACHE gave '${got}', expected the \$HOME/.npm fallback"
-! in_scratch /workspace/npm-home test -e .npm || fail "BASH_ENV created the \$HOME/.npm fallback directory"
-in_scratch /workspace/npm-home grep -qxF '.npm/' .git/info/exclude || fail "the \$HOME/.npm fallback is not in the checkout's local exclude"
-in_scratch / sh -c 'mkdir -p /workspace/npm-home/.npm && echo cache > /workspace/npm-home/.npm/entry'
-[[ -z "$(in_scratch /workspace/npm-home git status --porcelain --untracked-files=all)" ]] || fail "the \$HOME/.npm fallback is visible to git"
-in_scratch /workspace/npm-home env -u TMPDIR HOME=/workspace/npm-home DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only bash -c ':'
-[[ "$(in_scratch / tail -n 1 /workspace/npm-home/.npm/.gitignore)" == '*' ]] || fail "the \$HOME/.npm fallback did not get a self-ignoring .gitignore"
-[[ -z "$(in_scratch /workspace/npm-home git status --porcelain --untracked-files=all)" ]] || fail "the \$HOME/.npm fallback is still visible to git after its .gitignore"
-# A last pattern without a newline survives, .npm/ is added only once, and an
-# exclude file that cannot be written or read is skipped silently.
-npm_home_env=(env -u TMPDIR HOME=/workspace/npm-home DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only)
-in_scratch /workspace/npm-home sh -c 'printf "first\nsecret.txt" > .git/info/exclude' || fail "could not write the exclude fixture"
-for _ in 1 2; do in_scratch /workspace/npm-home "${npm_home_env[@]}" bash -c ':'; done
-got="$(in_scratch /workspace/npm-home cat .git/info/exclude)"
-[[ "${got}" == $'first\nsecret.txt\n.npm/' ]] || fail "adding .npm/ to an exclude file without a final newline gave '${got}'"
-for mode in 444 000; do
-  in_scratch /workspace/npm-home sh -c "chmod 644 .git/info/exclude && echo first > .git/info/exclude && chmod ${mode} .git/info/exclude" || fail "could not prepare the mode ${mode} exclude file"
-  out="$(in_scratch /workspace/npm-home "${npm_home_env[@]}" bash -euo pipefail -c ':' 2>&1)" || fail "BASH_ENV script fails with a mode ${mode} .git/info/exclude"
-  [[ -z "${out}" ]] || fail "BASH_ENV script printed output with a mode ${mode} .git/info/exclude: ${out}"
-done
+got="$(in_scratch "${npm_home}" "${npm_home_env[@]}" bash -euo pipefail -c 'echo "$NPM_CONFIG_CACHE"; mkdir -p "$NPM_CONFIG_CACHE"; echo cache > "$NPM_CONFIG_CACHE/entry"' 2>&1)"
+[[ "${got}" == "${npm_home}/.npm" ]] || fail "at a checkout root, unwritable NPM_CONFIG_CACHE gave '${got}', expected the \$HOME/.npm fallback"
+in_scratch "${npm_home}" test -f .npm/entry || fail "the \$HOME/.npm cache entry was not written, so the next check proves nothing"
+[[ -z "$(in_scratch "${npm_home}" git status --porcelain --untracked-files=all)" ]] || fail "the \$HOME/.npm fallback is visible to git from its first use"
+! in_scratch "${npm_home}" test -e .git/info || fail "the \$HOME/.npm fallback edited the checkout's .git/info"
+# A missing cache is probed in its nearest parent, here the checkout's root,
+# with a directory: git lists files but never an empty directory.
+# The log comes from a shell function (this /workspace is noexec) around ours.
+in_scratch / sh -c "printf '%s\n' 'command() { if [ \"\$1\" = mktemp ]; then echo \"\$*\" >> /workspace/probe-log; fi; builtin command \"\$@\"; }' '. ${bash_env}' > /workspace/probe-env"
+in_scratch "${npm_home}" "${npm_home_env[@]}" NPM_CONFIG_CACHE=rel-cache BASH_ENV=/workspace/probe-env bash -c ':'
+got="$(in_scratch / grep -F "${npm_home}/.dsh-probe." /workspace/probe-log)" || fail "no probe was logged at the checkout root, so this check proves nothing"
+[[ "${got}" == "mktemp -d -- ${npm_home}/.dsh-probe.XXXXXXXXXX" ]] || fail "the cache probe at a checkout root is not a directory: '${got}'"
+[[ -z "$(in_scratch "${npm_home}" find . -name '.dsh-probe.*')" ]] || fail "BASH_ENV probes were left in ${npm_home}"
+# A committed .npm symlink is refused.
+in_scratch / sh -c "rm -r ${npm_home}/.npm && mkdir -p /workspace/npm-evil && ln -s /workspace/npm-evil ${npm_home}/.npm" || fail "could not prepare the symlinked .npm"
+got="$(in_scratch "${npm_home}" "${npm_home_env[@]}" bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /nonexistent/read-only ]] || fail "a symlinked \$HOME/.npm was accepted as the cache: '${got}'"
+[[ -z "$(in_scratch / ls -A /workspace/npm-evil)" ]] || fail "BASH_ENV wrote through a symlinked \$HOME/.npm"
 got="$(in_scratch /workspace env TMPDIR=/proc DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
 [[ "${got}" == /workspace/.npm ]] || fail "with an unwritable TMPDIR, NPM_CONFIG_CACHE gave '${got}', expected /workspace/.npm"
 ! in_scratch / test -e /workspace/.npm || fail "BASH_ENV created /workspace/.npm"
+# npm expands ${VAR} itself, so such a value must reach it unchanged.
+got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE='${HOME}/.npm-var' bash -c 'echo "$NPM_CONFIG_CACHE"; npm config get cache')"
+[[ "${got}" == $'${HOME}/.npm-var\n/workspace/.npm-var' ]] || fail "NPM_CONFIG_CACHE with \${HOME} gave '${got}'"
 # The root is $HOME (upstream: /workspace), not a hard-coded path.
 in_scratch / mkdir -p /workspace/alt-home/proj
 got="$(in_scratch /workspace/alt-home/proj env -u TMPDIR HOME=/workspace/alt-home bash -c 'echo "$TMPDIR"')"
