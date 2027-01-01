@@ -450,29 +450,56 @@ got="$(in_scratch "${proj}" env TMPDIR=/tmp bash -c 'echo "$TMPDIR"')"
 got="$(in_scratch /workspace env -u TMPDIR bash -c 'echo "[${TMPDIR-}]"')"
 [[ "${got}" == "[]" ]] || fail "cwd /workspace (no project) set TMPDIR to '${got}'"
 ! in_scratch / test -e /workspace/.tmp || fail "/workspace/.tmp was created"
-# npm's cache must be writable in a sandboxed session: the image default
-# under $DSH_HOME is read-only there, so BASH_ENV moves it into $TMPDIR, or
-# $HOME/.npm when there is no usable TMPDIR (issue #451); a writable cache
-# (including a symlinked or relative one) is kept, and an unset variable is
-# left to npm.
+# npm's cache must be usable in a sandboxed session: the image default
+# under $DSH_HOME is read-only there, so BASH_ENV relocates it without
+# creating anything (npm creates the cache), preferring $TMPDIR, then
+# $DSH_HOME, then $HOME/.npm (issue #451). A usable configured cache --
+# relative, ~/ or symlinked -- is kept; an unset variable is left to npm.
 got="$(in_scratch "${proj}" env -u TMPDIR bash -c 'echo "$NPM_CONFIG_CACHE"')"
 [[ "${got}" == /home/node/.dsh/npm-cache ]] || fail "uncaged NPM_CONFIG_CACHE is '${got}', expected the writable default"
+! in_scratch / test -e /home/node/.dsh/npm-cache || fail "BASH_ENV created the default npm cache directory"
 got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
 [[ "${got}" == "${proj}/.tmp/npm-cache" ]] || fail "unwritable NPM_CONFIG_CACHE gave '${got}', expected ${proj}/.tmp/npm-cache"
+! in_scratch "${proj}" test -e .tmp/npm-cache || fail "BASH_ENV created the TMPDIR npm cache directory"
 got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=rel-cache bash -c 'echo "$NPM_CONFIG_CACHE"')"
 [[ "${got}" == "${proj}/rel-cache" ]] || fail "relative NPM_CONFIG_CACHE gave '${got}', expected ${proj}/rel-cache"
+! in_scratch "${proj}" test -e rel-cache || fail "BASH_ENV created the relative NPM_CONFIG_CACHE directory"
 in_scratch / sh -c "mkdir -p /workspace/npm-cache-target && ln -sfn /workspace/npm-cache-target /workspace/npm-cache-link && test -L /workspace/npm-cache-link" \
   || fail "could not create the symlinked npm cache fixture"
 got="$(in_scratch "${proj}" env -u TMPDIR NPM_CONFIG_CACHE=/workspace/npm-cache-link bash -c 'echo "$NPM_CONFIG_CACHE"')"
 [[ "${got}" == /workspace/npm-cache-link ]] || fail "a symlinked NPM_CONFIG_CACHE was replaced by '${got}'"
+# At /workspace with no TMPDIR, $DSH_HOME/npm-cache is tried before $HOME/.npm.
 got="$(in_scratch /workspace env -u TMPDIR NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
-[[ "${got}" == /workspace/.npm ]] || fail "at /workspace, unwritable NPM_CONFIG_CACHE gave '${got}', expected /workspace/.npm"
-got="$(in_scratch /workspace env TMPDIR=/proc NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /home/node/.dsh/npm-cache ]] || fail "at /workspace, unwritable NPM_CONFIG_CACHE gave '${got}', expected the DSH_HOME fallback"
+! in_scratch / test -e /home/node/.dsh/npm-cache || fail "BASH_ENV created the DSH_HOME npm cache directory"
+in_scratch / mkdir -p /workspace/dsh-reloc
+got="$(in_scratch /workspace env -u TMPDIR DSH_HOME=/workspace/dsh-reloc NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /workspace/dsh-reloc/npm-cache ]] || fail "relocated DSH_HOME fallback gave '${got}', expected /workspace/dsh-reloc/npm-cache"
+! in_scratch / test -e /workspace/dsh-reloc/npm-cache || fail "BASH_ENV created the relocated DSH_HOME npm cache directory"
+# With DSH_HOME unwritable and no usable TMPDIR, $HOME/.npm is the fallback;
+# at a checkout it is ignored through the repository's local exclude before
+# npm creates it, and a .gitignore is added once it exists.
+in_scratch / sh -c 'mkdir -p /workspace/npm-home && cd /workspace/npm-home && git init -q && git config user.email smoke@example.invalid && git config user.name smoke' \
+  || fail "could not prepare the git checkout for the \$HOME/.npm fallback test"
+got="$(in_scratch /workspace/npm-home env -u TMPDIR HOME=/workspace/npm-home DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /workspace/npm-home/.npm ]] || fail "at a checkout root, unwritable NPM_CONFIG_CACHE gave '${got}', expected the \$HOME/.npm fallback"
+! in_scratch /workspace/npm-home test -e .npm || fail "BASH_ENV created the \$HOME/.npm fallback directory"
+in_scratch /workspace/npm-home grep -qxF '.npm/' .git/info/exclude || fail "the \$HOME/.npm fallback is not in the checkout's local exclude"
+in_scratch / sh -c 'mkdir -p /workspace/npm-home/.npm && echo cache > /workspace/npm-home/.npm/entry'
+[[ -z "$(in_scratch /workspace/npm-home git status --porcelain --untracked-files=all)" ]] || fail "the \$HOME/.npm fallback is visible to git"
+in_scratch /workspace/npm-home env -u TMPDIR HOME=/workspace/npm-home DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only bash -c ':'
+[[ "$(in_scratch / tail -n 1 /workspace/npm-home/.npm/.gitignore)" == '*' ]] || fail "the \$HOME/.npm fallback did not get a self-ignoring .gitignore"
+[[ -z "$(in_scratch /workspace/npm-home git status --porcelain --untracked-files=all)" ]] || fail "the \$HOME/.npm fallback is still visible to git after its .gitignore"
+got="$(in_scratch /workspace env TMPDIR=/proc DSH_HOME=/nonexistent/read-only NPM_CONFIG_CACHE=/nonexistent/read-only bash -c 'echo "$NPM_CONFIG_CACHE"')"
 [[ "${got}" == /workspace/.npm ]] || fail "with an unwritable TMPDIR, NPM_CONFIG_CACHE gave '${got}', expected /workspace/.npm"
+! in_scratch / test -e /workspace/.npm || fail "BASH_ENV created /workspace/.npm"
 # The root is $HOME (upstream: /workspace), not a hard-coded path.
 in_scratch / mkdir -p /workspace/alt-home/proj
 got="$(in_scratch /workspace/alt-home/proj env -u TMPDIR HOME=/workspace/alt-home bash -c 'echo "$TMPDIR"')"
 [[ "${got}" == /workspace/alt-home/proj/.tmp ]] || fail "with HOME=/workspace/alt-home, TMPDIR is '${got}', expected /workspace/alt-home/proj/.tmp"
+got="$(in_scratch /workspace/alt-home/proj env -u TMPDIR HOME=/workspace/alt-home NPM_CONFIG_CACHE='~/.npm-other' bash -c 'echo "$NPM_CONFIG_CACHE"')"
+[[ "${got}" == /workspace/alt-home/.npm-other ]] || fail "tilde NPM_CONFIG_CACHE gave '${got}', expected /workspace/alt-home/.npm-other"
+! in_scratch /workspace/alt-home test -e .npm-other || fail "BASH_ENV created the tilde NPM_CONFIG_CACHE directory"
 got="$(in_scratch /workspace/alt-home/proj env -u TMPDIR -u NPM_CONFIG_CACHE HOME=/workspace/alt-home bash -c 'echo "[${NPM_CONFIG_CACHE-}]"')"
 [[ "${got}" == "[]" ]] || fail "unset NPM_CONFIG_CACHE was changed to '${got}'"
 got="$(in_scratch "${proj}" env -u TMPDIR -u HOME bash -c 'echo "[${TMPDIR-}]"')"
