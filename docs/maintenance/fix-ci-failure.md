@@ -6,15 +6,14 @@ on the PR's branch, or on a new branch with its own PR for `main` (never a
 direct push).
 
 1. **Classify the failure.** Open the failed job and search its log for the
-   first `FAIL`, `error`, `PATCH GUARD`, `PLUGIN GUARD`, `sha256sum: WARNING`
-   or `npm error` (`gh run view <run-id> --log-failed`).
+   first `FAIL`, `error`, `PATCH GUARD`, `PLUGIN GUARD` or `sha256sum: WARNING`
+   (`gh run view <run-id> --log-failed`).
 
    | Job / symptom | Likely cause | Go to |
    | --- | --- | --- |
-   | `validate`, `static-check` line `FAIL ...` | pin/lockfile/checksum inconsistency | fix the named check, rerun `scripts/static-check.sh --online` |
+   | `validate`, `static-check` line `FAIL ...` | pin/checksum inconsistency | fix the named check, rerun `scripts/static-check.sh --online` |
    | `build`, `PATCH GUARD:` / `PLUGIN GUARD:` / `test-dsh-fence:` / `test-dsh-tool-jobs:` | upstream changed something a patch or guard relies on | [bump-upstream.md](bump-upstream.md) |
-   | `build`, `sha256sum: WARNING` / `FAILED` | checksum ARG stale or asset renamed | [bump-tool.md](bump-tool.md#checksums-release-binaries-yq-fzf-atuin-ocr) |
-   | `build`, `npm error` / `ERESOLVE` / `EBADENGINE` / allowScripts | npm bump problem | [bump-tool.md](bump-tool.md#npm-toolsnpm) |
+   | `build`, `sha256sum: WARNING` / `FAILED` | checksum ARG stale or asset renamed | [bump-tool.md](bump-tool.md#checksums-release-binaries-yq-fzf-ocr) |
    | `build`, `pip` `No matching distribution` / `ResolutionImpossible` | Python bump problem | [bump-tool.md](bump-tool.md#python-toolspythonrequirementstxt) |
    | `build`, `apt-get` `Unable to locate package` | Debian package renamed or removed | [bump-tool.md](bump-tool.md#debian-packages) |
    | `smoke.sh` `FAIL ...` | runtime regression | read that check in `scripts/smoke.sh` and fix the cause, not the check |

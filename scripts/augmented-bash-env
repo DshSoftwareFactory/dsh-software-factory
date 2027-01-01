@@ -26,7 +26,7 @@
 #   Nothing happens when no root matches, when a root is unset, relative or /,
 #   or at a root itself; $HOME/.tmp is never created.
 # - A Ticket's TMPDIR is <ticket root>/.tmp/<ticket>, outside its checkout:
-#   linters that do not read .gitignore (`eslint .`) would otherwise fail on
+#   linters that do not read .gitignore (`flake8 .`) would otherwise fail on
 #   scratch files (issue #436). Executors are uncaged (danger-full-access), so
 #   they can write there; a caged session in a Ticket directory cannot, and
 #   falls back to <ticket>/.tmp by the walk below. <ticket>/.tmp still gets its
@@ -47,14 +47,32 @@
 #   no symlink there), written through a fresh mktemp file hard-linked into
 #   place, so git and dsh's change snapshots skip it without editing the
 #   project's own .gitignore. An existing .gitignore is never touched.
+# - The $HOME/.npm fallback cache gets the same .gitignore. When $HOME is a git
+#   checkout, .npm is created with it right away, like .tmp, so the cache is
+#   ignored before npm fills it. Otherwise nothing is created: an empty
+#   $HOME must stay empty for the Superagent's auto-clone.
 # - Same rules as upstream's /opt/deepseek-harness/bwrap-bash-env
 #   (runzhliu/deepseek-harness-docker#49) except the root rules above (upstream
 #   also accepts $HOME/.tmp, for sessions rooted at /workspace itself, and does
-#   not know about Superagent's ticket roots) and the .gitignore rule above.
+#   not know about Superagent's ticket roots), the .gitignore rule above and
+#   the NPM_CONFIG_CACHE relocation above.
+# - When NPM_CONFIG_CACHE is set and its cache directory is not usable (in a
+#   sandbox the default under $DSH_HOME is read-only), NPM_CONFIG_CACHE moves
+#   to <TMPDIR>/npm-cache, else $DSH_HOME/npm-cache, else $HOME/.npm, so
+#   `npx <pkg>` and `npm` work inside the sandbox (issue #451). Except for
+#   $HOME/.npm in a checkout (above), the script never creates a cache
+#   directory: it probes the nearest existing parent, with a directory, which
+#   git never lists, and lets npm create the cache when it runs. A usable
+#   configured cache is kept, including a relative path resolved against $PWD,
+#   a leading `~/` expanded against $HOME, and one reached through a symlink
+#   (the path comes from the environment, not the repository). Fallback paths
+#   refuse symlinks, since an untrusted checkout controls them. An unset NPM_CONFIG_CACHE is left to npm
+#   (its default and .npmrc), and so is one containing `${`, which npm expands
+#   itself.
 # - Never fail, print or leak variables or functions: every `bash -c` sources this, also
 #   under `set -euo pipefail`. Under `bash -x` its lines are not traced (the
 #   guard below runs with stderr discarded) unless BASH_XTRACEFD points
-#   elsewhere. Each call runs mktemp and rm for the probe; mkdir runs once per
+#   elsewhere. Each call runs mktemp and rm for the probes; mkdir runs once per
 #   project, and mktemp, ln and rm for the .gitignore once per .tmp.
 
 { __dsh_tmp_flags=$-; set +x; } 2>/dev/null
@@ -81,15 +99,73 @@ __dsh_tmp_use() {
     && export TMPDIR="$1"
 }
 
+# Is $1 an existing writable directory? Prove it with mktemp (access(2) can
+# lie under Landlock); never leave files.
+__dsh_dir_writable() {
+  [ -d "$1" ] \
+    && __dsh_tmp_probe=$(command mktemp -- "$1/.dsh-probe.XXXXXXXXXX" 2>/dev/null) \
+    && command rm -f -- "$__dsh_tmp_probe" 2>/dev/null
+}
+
+# Can npm use cache path $1 without the shell creating it? An existing path
+# must be a writable directory (symlinks are followed: the path comes from the
+# image or user environment, not an untrusted repository). A missing path is
+# usable when a directory can be created in its nearest existing ancestor; npm
+# creates the cache itself when it runs. That ancestor may be a checkout's root,
+# so the probe is an empty directory: git never lists one, unlike a file.
+__dsh_npm_cache_usable() {
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    [ -d "$1" ] && __dsh_dir_writable "$1"
+    return
+  fi
+  __dsh_npm_anc=$1
+  while [ "$__dsh_npm_anc" != "/" ] && [ "${__dsh_npm_anc%/}" != "$__dsh_npm_anc" ]; do
+    __dsh_npm_anc=${__dsh_npm_anc%/}
+  done
+  while [ -n "$__dsh_npm_anc" ] && [ "$__dsh_npm_anc" != "/" ] \
+    && [ ! -e "$__dsh_npm_anc" ] && [ ! -L "$__dsh_npm_anc" ]; do
+    case $__dsh_npm_anc in
+      */*) __dsh_npm_anc=${__dsh_npm_anc%/*}; [ -n "$__dsh_npm_anc" ] || __dsh_npm_anc=/ ;;
+      *) __dsh_npm_anc=. ;;
+    esac
+  done
+  [ -d "$__dsh_npm_anc" ] \
+    && __dsh_tmp_probe=$(command mktemp -d -- "${__dsh_npm_anc%/}/.dsh-probe.XXXXXXXXXX" 2>/dev/null) \
+    && command rmdir -- "$__dsh_tmp_probe" 2>/dev/null
+}
+
+# Fallback cache paths (inside <TMPDIR> or $DSH_HOME) are repository-
+# or workspace-controlled: refuse symlinks and non-directories, like TMPDIR
+# itself, and never create the directory (npm creates it).
+__dsh_npm_cache_fallback_usable() {
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    ! [ -L "$1" ] && [ -d "$1" ] && __dsh_dir_writable "$1"
+  else
+    __dsh_npm_cache_usable "$1"
+  fi
+}
+
 # Make $1 ignore itself: dsh snapshots every non-ignored file into the small
-# /tmp. Same no-follow rule: link(2) never replaces an existing .gitignore,
-# file or symlink. Never fails.
+# /tmp. Used for .tmp scratch directories and the $HOME/.npm cache fallback.
+# Same no-follow rule: link(2) never replaces an existing .gitignore, file or
+# symlink. Never fails.
 __dsh_tmp_ignore() {
   if ! { [ -e "$1/.gitignore" ] || [ -L "$1/.gitignore" ]; } \
     && __dsh_tmp_probe=$(command mktemp -- "$1/.dsh-probe.XXXXXXXXXX" 2>/dev/null); then
-    { printf '%s\n' '# Scratch directory (TMPDIR) of deepseek-harness-augmented: never committed.' '*' >"$__dsh_tmp_probe" \
+    { printf '%s\n' '# Scratch or cache directory of deepseek-harness-augmented: never committed.' '*' >"$__dsh_tmp_probe" \
         && command ln -- "$__dsh_tmp_probe" "$1/.gitignore"; } 2>/dev/null || :
     command rm -f -- "$__dsh_tmp_probe" 2>/dev/null || :
+  fi
+}
+
+# Can $1/.npm ($1 is $HOME) be the fallback cache? In a checkout, or once it
+# exists, it must be a real directory that ignores itself before npm fills it;
+# otherwise it is only probed, never created.
+__dsh_npm_home_usable() {
+  if [ -e "$1/.git" ] || [ -d "$1/.npm" ]; then
+    __dsh_tmp_mkdir "$1/.npm" && __dsh_tmp_ignore "$1/.npm" && __dsh_dir_writable "$1/.npm"
+  else
+    __dsh_npm_cache_usable "$1/.npm"
   fi
 }
 
@@ -158,8 +234,42 @@ if ! { [ -d "${TMPDIR:-}" ] && [ -w "${TMPDIR:-}" ]; }; then
   fi
 fi
 
-unset -f __dsh_tmp_mkdir __dsh_tmp_use __dsh_tmp_ignore
-unset __dsh_tmp_dsh __dsh_tmp_home __dsh_tmp_cand __dsh_tmp_root __dsh_tmp_rest __dsh_tmp_dir __dsh_tmp_probe __dsh_tmp_ticket
+# npm expands ${VAR} in the value itself: leave such a path to it.
+if [ -n "${NPM_CONFIG_CACHE:-}" ] && [ "${NPM_CONFIG_CACHE#*\$\{}" = "$NPM_CONFIG_CACHE" ]; then
+  __dsh_npm_cache=$NPM_CONFIG_CACHE
+  case $__dsh_npm_cache in
+    "~") __dsh_npm_cache=${HOME:-} ;;
+    \~/*)
+      __dsh_npm_rel=${__dsh_npm_cache#\~}
+      __dsh_npm_rel=${__dsh_npm_rel#/}
+      __dsh_npm_cache=${HOME:+${HOME%/}/$__dsh_npm_rel}
+      ;;
+    /*) ;;
+    *)
+      if [ -n "${PWD:-}" ]; then
+        __dsh_npm_cache=${PWD%/}/${__dsh_npm_cache#./}
+      else
+        __dsh_npm_cache=
+      fi
+      ;;
+  esac
+  if [ -n "$__dsh_npm_cache" ] && __dsh_npm_cache_usable "$__dsh_npm_cache"; then
+    export NPM_CONFIG_CACHE="$__dsh_npm_cache"
+  elif [ -n "${TMPDIR:-}" ] && [ -d "${TMPDIR}" ] && [ -w "${TMPDIR}" ] \
+    && __dsh_npm_cache_fallback_usable "${TMPDIR%/}/npm-cache"; then
+    export NPM_CONFIG_CACHE="${TMPDIR%/}/npm-cache"
+  elif [ -n "${DSH_HOME:-}" ] && [ "${DSH_HOME#/}" != "${DSH_HOME}" ] \
+    && __dsh_npm_cache_fallback_usable "${DSH_HOME%/}/npm-cache"; then
+    export NPM_CONFIG_CACHE="${DSH_HOME%/}/npm-cache"
+  elif [ -n "${HOME:-}" ] && __dsh_npm_home_usable "${HOME%/}"; then
+    export NPM_CONFIG_CACHE="${HOME%/}/.npm"
+  fi
+fi
+
+unset -f __dsh_tmp_mkdir __dsh_tmp_use __dsh_tmp_ignore __dsh_dir_writable \
+  __dsh_npm_cache_usable __dsh_npm_cache_fallback_usable __dsh_npm_home_usable
+unset __dsh_tmp_dsh __dsh_tmp_home __dsh_tmp_cand __dsh_tmp_root __dsh_tmp_rest __dsh_tmp_dir __dsh_tmp_probe __dsh_tmp_ticket \
+  __dsh_npm_cache __dsh_npm_anc __dsh_npm_rel
 case $__dsh_tmp_flags in
   *x*) unset __dsh_tmp_flags; set -x ;;
   *) unset __dsh_tmp_flags ;;

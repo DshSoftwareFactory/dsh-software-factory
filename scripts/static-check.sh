@@ -5,8 +5,9 @@
 #
 #   scripts/static-check.sh [--online] [--strict]
 #
-# --online additionally resolves the npm lockfile and Python wheels against
-# the registries for both target architectures (slower, needs network).
+# --online additionally resolves the Python wheels against the registries for
+# both target architectures, validates the Renovate config, and re-checks the
+# external image/checksum pins (slower, needs network).
 # --strict treats missing linters / yq as failures rather than skips (used by CI).
 set -uo pipefail
 
@@ -88,8 +89,8 @@ agents_home() {
 bash_env() {
   grep -qxF 'ARG BASH_ENV_SCRIPT=/opt/deepseek-harness-augmented/augmented-bash-env' Dockerfile \
     && grep -qxF 'COPY scripts/augmented-bash-env ${BASH_ENV_SCRIPT}' Dockerfile \
-    && grep -qxF '    BASH_ENV=${BASH_ENV_SCRIPT}' Dockerfile \
-    && grep -qF 'bash -n "${BASH_ENV}"' Dockerfile \
+    && grep -qxF 'ENV BASH_ENV=${BASH_ENV_SCRIPT}' Dockerfile \
+    && grep -qF 'bash -n "${BASH_ENV_SCRIPT}"' Dockerfile \
     && ! grep -Eq '^[^#]*TMPDIR' compose.yaml compose.bwrap.yaml
 }
 copy_sources_in_context() {
@@ -444,42 +445,6 @@ check "agents/AGENTS.md has a smoke-testable <!-- commands --> block" agents_com
 
 step "release binary checksums"
 check "checksum ARGs well-formed" python3 scripts/refresh-checksums.py --check
-
-step "npm lockfile"
-if python3 - <<'PY'
-import json, sys
-pkg = json.load(open("tools/npm/package.json"))
-lock = json.load(open("tools/npm/package-lock.json"))
-root = lock["packages"][""]
-errors = []
-if root.get("dependencies") != pkg["dependencies"]:
-    errors.append("package-lock.json root dependencies differ from package.json (run npm install --package-lock-only)")
-for name, spec in pkg["dependencies"].items():
-    if not spec[0].isdigit():
-        errors.append(f"{name}: '{spec}' is not an exact version")
-    got = lock["packages"].get(f"node_modules/{name}", {}).get("version")
-    if got != spec:
-        errors.append(f"{name}: lockfile has {got}, package.json pins {spec}")
-if "pnpm" in pkg["dependencies"]:
-    errors.append("pnpm must not be bundled (upstream pins its own for dsh plugin)")
-for ai in ("@anthropic-ai/claude-code", "@google/gemini-cli", "@openai/codex", "task-master-ai", "opencode-ai", "@mariozechner/pi-coding-agent"):
-    if ai in pkg["dependencies"]:
-        errors.append(f"{ai}: AI CLIs are deliberately not bundled")
-allowed = pkg.get("allowScripts", {})
-for key, meta in lock["packages"].items():
-    if key and meta.get("hasInstallScript"):
-        name = key.split("node_modules/")[-1]
-        if name not in allowed:
-            errors.append(f"{name}@{meta.get('version')} has install scripts but no allowScripts decision")
-locked = {k.split("node_modules/")[-1] for k in lock["packages"] if k}
-for name in allowed:
-    if name not in locked:
-        errors.append(f"allowScripts entry {name} matches no locked package; remove it")
-for e in errors:
-    print(e, file=sys.stderr)
-sys.exit(1 if errors else 0)
-PY
-then ok "lockfile consistent, exact pins, no AI CLIs, install-script policy complete"; else bad "npm lockfile"; fi
 
 step "python requirements"
 if python3 - <<'PY'
@@ -1288,16 +1253,6 @@ superagent_deps_checked() {
 check "superagent production deps: checked against the fork's lockfile, no tools/superagent" superagent_deps_checked
 
 if (( online )); then
-  step "npm registry resolution"
-  tmp="$(mktemp -d)"
-  cp tools/npm/package.json tools/npm/package-lock.json "${tmp}/"
-  if (cd "${tmp}" && npm ci --dry-run --ignore-scripts --no-audit --no-fund --cache "${tmp}/.cache" >/dev/null 2>&1); then
-    ok "npm ci --dry-run"
-  else
-    bad "npm ci --dry-run"
-  fi
-  rm -rf "${tmp}"
-
   step "python wheels (cp313, x86_64 + aarch64)"
   BASE_GLIBC_MINOR=41  # glibc 2.41 of node:24-trixie, the upstream base
   for arch in x86_64 aarch64; do
