@@ -568,9 +568,9 @@ check_ticket_root() {   # <ticket root> [VAR=value...]: run from a fresh Ticket 
   [[ "${got}" == "${tmp}" ]] || fail "TMPDIR from inside ${tmp} is '${got}', expected ${tmp}"
   # Package caches shared by the Tickets, on their own mount (issue #461). The
   # tools' own answers, so that an upstream change of how they read these shows.
-  got="$(in_scratch "${ticket}" env -u TMPDIR "$@" bash -c 'pnpm store path; pip cache dir' 2>&1)"
-  [[ "${got}" == "${ticket_root}/.cache/pnpm/store/v"*$'\n'"${ticket_root}/.cache/pip" ]] \
-    || fail "pnpm's store and pip's cache in a Ticket under ${ticket_root} are '${got}', expected them in ${ticket_root}/.cache"
+  got="$(in_scratch "${ticket}" env -u TMPDIR "$@" bash -c 'pnpm store path; pip cache dir; yarn cache dir' 2>&1)"
+  [[ "${got}" == "${ticket_root}/.cache/pnpm/store/v"*$'\n'"${ticket_root}/.cache/pip"$'\n'"${ticket_root}/.cache/yarn/v"* ]] \
+    || fail "pnpm's store and the pip and Yarn caches in a Ticket under ${ticket_root} are '${got}', expected them in ${ticket_root}/.cache"
   in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'printf "const = ;\n" > "$TMPDIR/scratch.js"; eslint .' \
     || fail "eslint . in a Ticket worktree under ${ticket_root} fails on a scratch file"
   # Control: the same file inside the checkout does fail it. It stays there, so
@@ -578,7 +578,7 @@ check_ticket_root() {   # <ticket root> [VAR=value...]: run from a fresh Ticket 
   ! in_scratch "${ticket}" env -u TMPDIR "$@" bash -ec 'cp "$TMPDIR/scratch.js" .tmp/; eslint .' >/dev/null 2>&1 \
     || fail "the control scratch file in ${ticket}/.tmp did not fail eslint, so the check above proves nothing"
   in_scratch "${ticket}" test -e .tmp/scratch.js || fail "${ticket}/.tmp was not created"
-  for got in "${ticket}/.tmp" "${ticket_root}/.tmp"; do
+  for got in "${ticket}/.tmp" "${ticket_root}/.tmp" "${ticket_root}/.cache"; do
     [[ "$(in_scratch / tail -n 1 "${got}/.gitignore")" == '*' ]] || fail "${got}/.gitignore was not created with '*'"
   done
   [[ "$(in_scratch "${ticket}" git status --porcelain --untracked-files=all)" == " M main.go" ]] \
@@ -612,9 +612,9 @@ in_scratch / sh -c "mkdir ${sa_sym}-2 && ln -s ${sa_sym_target} /workspace/.supe
 got="$(in_scratch "${sa_sym}-2" env -u TMPDIR bash -c 'echo "${TMPDIR-}"')"
 [[ "${got}" == "${sa_sym}-2/.tmp" ]] || fail "with a symlinked Ticket scratch directory, TMPDIR is '${got}', expected ${sa_sym}-2/.tmp"
 # Caches that are already configured are kept, and ordinary projects get none.
-got="$(in_scratch "${sa_sym}" env -u TMPDIR PNPM_HOME=/workspace/own-pnpm PIP_CACHE_DIR=/workspace/own-pip bash -c 'echo "${PNPM_HOME} ${PIP_CACHE_DIR}"')"
-[[ "${got}" == "/workspace/own-pnpm /workspace/own-pip" ]] || fail "configured package caches were changed to '${got}' in a Ticket"
-got="$(in_scratch "${proj}" env -u TMPDIR bash -c 'echo "[${PNPM_HOME-}${PIP_CACHE_DIR-}]"')"
+got="$(in_scratch "${sa_sym}" env -u TMPDIR PNPM_HOME=/workspace/own-pnpm PIP_CACHE_DIR=/workspace/own-pip YARN_CACHE_FOLDER=/workspace/own-yarn bash -c 'echo "${PNPM_HOME} ${PIP_CACHE_DIR} ${YARN_CACHE_FOLDER}"')"
+[[ "${got}" == "/workspace/own-pnpm /workspace/own-pip /workspace/own-yarn" ]] || fail "configured package caches were changed to '${got}' in a Ticket"
+got="$(in_scratch "${proj}" env -u TMPDIR bash -c 'echo "[${PNPM_HOME-}${PIP_CACHE_DIR-}${YARN_CACHE_FOLDER-}]"')"
 [[ "${got}" == "[]" ]] || fail "an ordinary project got a Ticket's package caches: '${got}'"
 # A ticket root equal to $HOME: its directories are ordinary projects.
 got="$(in_scratch "${proj}" env -u TMPDIR DSH_SUPERAGENT_TICKET_ROOT=/workspace bash -c 'echo "$TMPDIR"')"
@@ -626,7 +626,7 @@ in_scratch / mkdir -p "${sa_reloc_ticket}/sub"
 got="$(in_scratch "${sa_reloc_ticket}/sub" env -u TMPDIR DSH_HOME="${sa_reloc_dsh}" bash -c 'echo "$TMPDIR"')"
 [[ "${got}" == "${sa_reloc_dsh}/state/superagent/work/.tmp/ticket-reloc" ]] || fail "with relocated DSH_HOME under \$HOME, TMPDIR is '${got}', expected ${sa_reloc_dsh}/state/superagent/work/.tmp/ticket-reloc"
 ! in_scratch / test -e "${sa_reloc_dsh}/.tmp" || fail "relocated DSH_HOME under \$HOME got ${sa_reloc_dsh}/.tmp instead of the ticket's"
-pass "BASH_ENV: a Ticket worktree under /workspace/.superagent-tickets, \$DSH_HOME/state/superagent/work or DSH_SUPERAGENT_TICKET_ROOT gets its own TMPDIR outside its checkout and shared pnpm and pip caches in <ticket root>/.cache (eslint ., git status and ocr delegate preview clean, symlinks refused, relocated DSH_HOME works)"
+pass "BASH_ENV: a Ticket worktree under /workspace/.superagent-tickets, \$DSH_HOME/state/superagent/work or DSH_SUPERAGENT_TICKET_ROOT gets its own TMPDIR outside its checkout and shared pnpm, pip and Yarn caches in <ticket root>/.cache (eslint ., git status and ocr delegate preview clean, symlinks refused, relocated DSH_HOME works)"
 
 # docs/install.md's recipe for users with their own BASH_ENV ("source ours from it",
 # "make your file safe under set -u"), exercised as written: an own file that

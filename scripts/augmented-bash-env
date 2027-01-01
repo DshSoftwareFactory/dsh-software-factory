@@ -33,12 +33,14 @@
 #   .gitignore, because other tools write there by name (dsh-always-on's trash,
 #   browser downloads). A ticket root equal to $HOME is treated as $HOME, since
 #   its other directories are ordinary projects.
-# - There, pnpm's store and pip's cache also move to <ticket root>/.cache, unless
-#   PNPM_HOME or PIP_CACHE_DIR is set: every Ticket installs its own
-#   dependencies, and the defaults are in the container's small, volatile /tmp
-#   (issue #461). On the Tickets' own mount pnpm hard-links packages instead of
-#   copying them. PNPM_HOME, because npm warns about npm_config_store_dir on
-#   every call. Caged sessions cannot write there and keep the defaults.
+# - There, pnpm's store and the pip and Yarn caches also move to
+#   <ticket root>/.cache, unless PNPM_HOME, PIP_CACHE_DIR or YARN_CACHE_FOLDER
+#   is set: every Ticket installs its own dependencies, and the defaults are in
+#   the container's small, volatile /tmp (issue #461). On the Tickets' own mount
+#   pnpm hard-links packages instead of copying them. PNPM_HOME, because npm
+#   warns about npm_config_store_dir on every call. Caged sessions cannot write
+#   there and keep the defaults. Like .tmp, .cache ignores itself: a ticket root
+#   may lie inside a checkout.
 # - Walking from the matched root down to $PWD, the first directory whose real
 #   (non-symlink) .tmp can really be written wins. Symlinked .tmp entries are
 #   refused so a repository cannot redirect TMPDIR (or .gitignore creation)
@@ -93,7 +95,7 @@ __dsh_tmp_use() {
 __dsh_tmp_ignore() {
   if ! { [ -e "$1/.gitignore" ] || [ -L "$1/.gitignore" ]; } \
     && __dsh_tmp_probe=$(command mktemp -- "$1/.dsh-probe.XXXXXXXXXX" 2>/dev/null); then
-    { printf '%s\n' '# Scratch directory (TMPDIR) of deepseek-harness-augmented: never committed.' '*' >"$__dsh_tmp_probe" \
+    { printf '%s\n' '# Scratch or cache directory of deepseek-harness-augmented: never committed.' '*' >"$__dsh_tmp_probe" \
         && command ln -- "$__dsh_tmp_probe" "$1/.gitignore"; } 2>/dev/null || :
     command rm -f -- "$__dsh_tmp_probe" 2>/dev/null || :
   fi
@@ -144,8 +146,12 @@ if ! { [ -d "${TMPDIR:-}" ] && [ -w "${TMPDIR:-}" ]; }; then
         && __dsh_tmp_mkdir "$__dsh_tmp_root/.tmp" \
         && __dsh_tmp_use "$__dsh_tmp_root/.tmp/$__dsh_tmp_ticket"; then
         __dsh_tmp_ignore "$__dsh_tmp_root/.tmp"
-        export PNPM_HOME="${PNPM_HOME:-$__dsh_tmp_root/.cache/pnpm}"
-        export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$__dsh_tmp_root/.cache/pip}"
+        if __dsh_tmp_mkdir "$__dsh_tmp_root/.cache"; then
+          __dsh_tmp_ignore "$__dsh_tmp_root/.cache"
+          export PNPM_HOME="${PNPM_HOME:-$__dsh_tmp_root/.cache/pnpm}"
+          export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$__dsh_tmp_root/.cache/pip}"
+          export YARN_CACHE_FOLDER="${YARN_CACHE_FOLDER:-$__dsh_tmp_root/.cache/yarn}"
+        fi
         if [ -n "$__dsh_tmp_rest" ] && __dsh_tmp_mkdir "$__dsh_tmp_root/$__dsh_tmp_ticket/.tmp"; then
           __dsh_tmp_ignore "$__dsh_tmp_root/$__dsh_tmp_ticket/.tmp"
         fi

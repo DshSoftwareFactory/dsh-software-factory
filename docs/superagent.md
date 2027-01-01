@@ -298,20 +298,37 @@ Tickets there may share one `.tmp` or get no `TMPDIR` at all.
 A new Ticket directory has only the files git tracks: no `node_modules`,
 `.venv` or other installed dependencies. The image's `AGENTS.md` tells the
 Executor to install them in the Ticket, as the repository's instructions or
-lockfile say. Tickets share only the download caches: npm's is in the Harness
-home, and pnpm's store and pip's cache are in `<ticket root>/.cache` for the
-ticket roots above. Deleting that folder while no Ticket is running is safe.
-Set `PNPM_HOME` or `PIP_CACHE_DIR` on the container to put them elsewhere.
+lockfile say. Tickets share the download caches: npm's is in the Harness home,
+and pnpm's store and the pip and Yarn caches are in `<ticket root>/.cache` for
+the ticket roots above. Deleting that folder while no Ticket is running is safe.
+
+- pnpm hard-links packages from its store, so Tickets share the files inside
+  `node_modules` too: editing an installed package in one Ticket changes it in
+  the others. The Executor is told not to.
+- Sandboxed Sessions cannot write to that store and use one in `/tmp`. When such
+  a Session and an Executor use pnpm in the same Ticket, or when the Ticket
+  installed its dependencies before an image update that moved the store, pnpm
+  stops at a prompt or refuses to add packages. `CI=true pnpm install` rebuilds
+  `node_modules` for the current store.
+- Do not set `PNPM_HOME` on the container: sandboxed Sessions could not write to
+  it, and pnpm would fail there.
 
 If every Ticket needs the dependencies, the prepare command can install them.
-`DSH_SUPERAGENT_PREPARE_COMMAND` replaces the whole default command and only
-seeds a fresh volume; otherwise edit **Execution → Prepare command** in the
-panel. Keep the two `git` lines and add one:
+On an existing deployment, edit **Execution → Prepare command** in the panel:
+end the last `git` line with `&&` and add this one.
 
 ```sh
-git -C /workspace/<repo> fetch … &&
-git -C /workspace/<repo> worktree add … &&
-{ (cd "$DSH_SUPERAGENT_DIR" && bash -c 'npm ci') || true; }
+{ (cd "$DSH_SUPERAGENT_DIR" && bash -c "npm ci") || true; }
+```
+
+For a fresh volume, set the whole command in `.env.superagent` (it replaces the
+default one). Keep the single quotes around it: without them, Compose replaces
+the `$DSH_SUPERAGENT_*` variables with nothing and every Ticket fails.
+
+```sh
+DSH_SUPERAGENT_PREPARE_COMMAND='git -C /workspace/<repo> fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" &&
+git -C /workspace/<repo> worktree add -b "superagent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR" "refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" &&
+{ (cd "$DSH_SUPERAGENT_DIR" && bash -c "npm ci") || true; }'
 ```
 
 - `bash -c` loads the same cache settings as the Executor's shell. With plain
