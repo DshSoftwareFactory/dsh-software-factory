@@ -306,10 +306,8 @@ the ticket roots above. Deleting that folder while no Ticket is running is safe.
   `node_modules` too: editing an installed package in one Ticket changes it in
   the others. The Executor is told not to.
 - Sandboxed Sessions cannot write to that store and use one in `/tmp`. When such
-  a Session and an Executor use pnpm in the same Ticket, or when the Ticket
-  installed its dependencies before an image update that moved the store, pnpm
-  stops at a prompt or refuses to add packages. `CI=true pnpm install` rebuilds
-  `node_modules` for the current store.
+  a Session and an Executor use pnpm in the same Ticket, pnpm stops at a prompt
+  or refuses to add packages. `CI=true pnpm install` rebuilds `node_modules`.
 - Do not set `PNPM_HOME` on the container: sandboxed Sessions could not write to
   it, and pnpm would fail there.
 

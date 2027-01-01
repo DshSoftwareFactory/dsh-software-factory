@@ -111,8 +111,6 @@ Prefer these to writing ad-hoc scripts. Check versions with `--version`.
   other one. Never edit installed packages in place: pnpm shares their files
   between tickets. Without dependencies, a global `tsc` or `eslint` of another
   version runs instead of the project's.
-- If pnpm says that `node_modules` is linked from another store, or asks to
-  reinstall it, run `CI=true pnpm install`.
 - Node: install per project (`npm install <pkg>`, `npx <pkg>`), never `-g`.
 - Python: a project venv, as above.
 - System packages: not possible at runtime. Tell the user what is missing
