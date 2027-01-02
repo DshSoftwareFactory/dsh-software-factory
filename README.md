@@ -45,7 +45,7 @@ Tailscale network only, with GitHub sign-in.
 - **The tools a coding agent reaches for daily**: fd, bat, shellcheck,
   database clients, the Docker CLI, yq, Python libraries (pandas, …), and
   more ([full list below](#developer-tools)).
-- **Curated plugins, pre-installed**: a Git panel, per-project MCP servers,
+- **Curated plugins, pre-installed**: per-project MCP servers,
   ChatGPT/Claude/Copilot subscriptions as model providers, the community
   plugin market… One click on the **Plugins** page turns them on, no download
   needed ([list below](#bundled-plugins)).
@@ -110,7 +110,6 @@ Tailscale network only, with GitHub sign-in.
 | [dsh-oidc-login](docs/plugins.md#dsh-oidc-login-on) | on | Alternative sign-in through an OpenID Connect provider such as Pocket ID. Inert until `DSH_OIDC_ISSUER` is set. |
 | [dshmarket](docs/plugins.md#dshmarket-off) | off | Community plugin market. |
 | [dsh-plugin-subscriptions](docs/plugins.md#dsh-plugin-subscriptions-off) | off | ChatGPT (Codex), Claude, Grok, Copilot and Antigravity subscriptions as model providers. |
-| [dsh-git-panel](docs/plugins.md#dsh-git-panel-off) | off | IDE-style Git panel: history graph, commit, stage, stash, diffs. |
 | [dsh-plugin-chrome-controller](docs/plugins.md#dsh-plugin-chrome-controller-off) | off | Lets the agent drive your own Chrome through a companion extension. |
 | [dsh-workspace-mcp](docs/plugins.md#dsh-workspace-mcp-off) | off | Per-project MCP servers from `.dsh/mcp.servers.yml` (it runs the commands listed there: trusted projects only). |
 
@@ -264,7 +263,6 @@ This project only packages other people's work:
 - The authors of the bundled plugins:
   [dsh-market](https://github.com/dsh-market/dsh-market),
   [V1ki](https://github.com/V1ki/dsh-plugin-subscriptions),
-  [xbzbing](https://github.com/xbzbing/dsh-git-panel),
   [cyberofficial](https://github.com/cyberofficial/dsh-plugin-chrome-controller) and
   [Momojie-S](https://github.com/Momojie-S/dsh-workspace-mcp).
 - [Pocket ID](https://pocket-id.org), [tsdproxy](https://github.com/almeidapaulopt/tsdproxy),

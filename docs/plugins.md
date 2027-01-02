@@ -72,18 +72,6 @@ Use ChatGPT (Codex), Claude, Grok, Copilot and Antigravity subscriptions as
 model providers. Its declared peer range excludes the bundled dsh, so it is
 installed with an exemption: enabling it is at your own risk (see above).
 
-## dsh-git-panel (off)
-
-[@xbzbing/dsh-git-panel](https://github.com/xbzbing/dsh-git-panel). An
-IDE-style **Git** panel: branch and history graph, commit / amend / stage /
-discard, stash, tags and syntax-highlighted diffs, plus a branch marker in the
-input bar. It reads **and writes** the workspace repository, and its "AI
-suggest" button sends the diff to your configured model provider.
-
-It is the one bundled plugin with a **Web client half**: its bundle manifest is
-fixed when `dsh web` starts, so if the Git tab does not appear after you enable
-it, restart the container (`docker compose restart`) and refresh the page.
-
 ## dsh-plugin-chrome-controller (off)
 
 [dsh-plugin-chrome-controller](https://github.com/cyberofficial/dsh-plugin-chrome-controller).
