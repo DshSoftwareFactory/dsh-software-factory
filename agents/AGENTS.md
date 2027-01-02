@@ -18,9 +18,9 @@ pre-installed.
   `<project>/.tmp`, which the shell hook makes git ignore without editing the
   project's `.gitignore`. In a Superagent ticket it is
   `<ticket root>/.tmp/<ticket>`, outside the checkout, so repo-wide linters
-  skip it; a scratch script there cannot import the project's `node_modules`,
-  so put such a script in the checkout and delete it after use. Do not
-  hardcode `.tmp/`.
+  skip it; a scratch script there cannot import the project's dependencies, so
+  put such a script in the checkout and delete it after use. Do not hardcode
+  `.tmp/`.
 - `apt-get`, `sudo`, `npm install -g` and `pip install` into system or
   `/opt` paths all fail. See "Installing more" below.
 - The user reaches you only through the browser. They cannot see this
@@ -88,19 +88,21 @@ Prefer these to writing ad-hoc scripts. Check versions with `--version`.
 
 ## Installing more
 
-- Node: install per project (`npm install <pkg>`, `npx <pkg>`), never `-g`.
-  No npm CLIs are preinstalled (no `typescript`/`tsc`, `eslint`, `prettier`,
-  `vite`, `playwright`, …): use `npx <pkg>` (e.g. `npx -p typescript tsc`) or
-  install them in the project. In a
-  sandboxed session both work: when the cache under the Harness home is
-  read-only, it moves into `$TMPDIR` (a project's `.tmp`) or into `$HOME/.npm`
-  when there is no `$TMPDIR` (a session rooted at `/workspace`).
-- Python: a project venv, as above. Playwright is not preinstalled either;
-  install it in the venv if you need browser automation.
+- Install what a project needs in the project, with its own package manager,
+  never globally. Only the commands listed above are preinstalled: a project's
+  compilers, linters and test tools come from its own dependencies.
+- A Superagent ticket has only the files git tracks, so usually none of the
+  project's dependencies. Before running its checks, install them in the ticket
+  as the repository's instructions or lockfile say. This can run scripts from
+  the branch: on a pull request you did not write, first read what it changes in
+  dependency files and install scripts. Never symlink, copy or edit installed
+  dependencies: tickets may share their files.
+- Node: `npx <pkg>` runs a tool without adding it to the project. Python: use a
+  project venv, as above.
 - System packages: not possible at runtime. Tell the user what is missing
   (they can extend the image) instead of trying workarounds.
-- Everything you install lives in `/workspace`: keep the project's
-  `.gitignore` up to date (`node_modules/`, `.npm/`, `.venv/`).
+- Keep installed dependencies and caches out of git: check the project's
+  `.gitignore`.
 
 ## Docker (optional dind sidecar)
 

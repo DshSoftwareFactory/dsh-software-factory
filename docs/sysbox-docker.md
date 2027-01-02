@@ -368,11 +368,10 @@ docker compose exec dind sh -c 'test ! -e /home/node/.dsh && echo isolated'
     `node`. 2375 is the group of `/var/run/docker.sock` in `docker:dind`.
     Without them, the files belong to root, and `node` cannot change them
     (only delete them from its own directories).
-  - Install dependencies in the Harness first (`npm ci`, then any code
-    generation such as `npx prisma generate`). Native modules built there
-    (Debian trixie) loaded in the Debian bookworm `node:22` image in our test.
-    If yours do not, run `npm ci` in the runner container, or use a trixie
-    `node` tag.
+  - Install the project's dependencies in the Harness first, including any code
+    generation step. If they contain compiled code that does not load in the
+    runner container, use an image based on Debian trixie, like the Harness, or
+    install them in that container.
   - **Security cost:** the container holding the socket has the same full
     control of the daemon as the agent itself. Use it only for code the agent
     would run in the Harness anyway. Like any `--network host` container, it

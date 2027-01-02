@@ -293,6 +293,39 @@ Ticket's directory cannot write there and gets `<ticket>/.tmp`. A root set only 
 panel or in the seed file's `executor.directory` is not recognized (#375):
 Tickets there may share one `.tmp` or get no `TMPDIR` at all.
 
+#### Project dependencies
+
+A new Ticket directory has only the files git tracks, so none of the project's
+installed dependencies. The image's `AGENTS.md` tells the Executor to install
+them in the Ticket, as the repository's instructions or lockfile say.
+
+Tickets share what package managers download. Wherever the `TMPDIR` above
+applies, the standard `XDG_CACHE_HOME` and `XDG_DATA_HOME` folders are in
+`<ticket root>/.shared` instead of the container's small `/tmp`, for any
+language whose tools follow them. Deleting `.shared` while no Ticket is running
+is safe. A location you set on the container, outside `/tmp`, is kept.
+
+If every Ticket needs the dependencies, the prepare command can install them:
+end its last line with `&&` and add this one.
+
+```sh
+{ (cd "$DSH_SUPERAGENT_DIR" && bash -c "<install command>") || true; }
+```
+
+- `bash -c` loads the shared folders, which plain `sh` does not. `|| true` keeps
+  a failed install from failing the Ticket: the Executor can install again.
+- The whole command has 10 minutes, and the Ticket holds a worker slot meanwhile.
+- For a Ticket about a pull request, this runs the install scripts of that
+  pull request's branch before the Executor has looked at it.
+- Edit it in the panel (**Execution → Prepare command**) or, for a fresh volume,
+  in the seed file (`executor.prepare`). `DSH_SUPERAGENT_PREPARE_COMMAND` in
+  `.env.superagent` needs single quotes around the whole command, or Compose
+  empties its `$DSH_SUPERAGENT_*` variables.
+
+pnpm only: when a sandboxed Session and an Executor install in the same Ticket,
+pnpm finds `node_modules` linked from another store and stops at a prompt.
+`CI=true pnpm install` rebuilds it.
+
 Like every declarative setting, this only seeds a fresh volume. To move an
 existing deployment, see
 [Moving the ticket directory root](#moving-the-ticket-directory-root).
@@ -695,7 +728,8 @@ Run the commands from the stack's checkout, with its `COMPOSE_FILE` (see
    then `… git -C /workspace/<repo> worktree remove <path>` for each path under
    `/home/node/.dsh/state/superagent/work` (`--force` for one holding changes
    you no longer need; their `agent/*` branches stay). Their scratch files, if
-   any, are in `/home/node/.dsh/state/superagent/work/.tmp`: delete it too.
+   any, are in `/home/node/.dsh/state/superagent/work/.tmp`, and shared downloads
+   in `.shared` beside it: delete both too.
 6. Verify from a new Ticket's directory, or from any directory under the new
    root: `docker run --rm -v "$PWD:$PWD" -w "$PWD" alpine:3 ls` lists its
    files.
