@@ -33,14 +33,15 @@
 #   .gitignore, because other tools write there by name (dsh-always-on's trash,
 #   browser downloads). A ticket root equal to $HOME is treated as $HOME, since
 #   its other directories are ordinary projects.
-# - There, pnpm's store and the pip and Yarn caches also move to
-#   <ticket root>/.cache, unless PNPM_HOME, PIP_CACHE_DIR or YARN_CACHE_FOLDER
-#   is set: every Ticket installs its own dependencies, and the defaults are in
-#   the container's small, volatile /tmp (issue #461). On the Tickets' own mount
-#   pnpm hard-links packages instead of copying them. PNPM_HOME, because npm
-#   warns about npm_config_store_dir on every call. Caged sessions cannot write
-#   there and keep the defaults. Like .tmp, .cache ignores itself: a ticket root
-#   may lie inside a checkout.
+# - There, the standard cache and data folders (XDG_CACHE_HOME, XDG_DATA_HOME)
+#   also move, to <ticket root>/.shared: every Ticket installs its own
+#   dependencies, and upstream puts both in the container's small, volatile /tmp
+#   (issue #461). Package managers of any language that follow the XDG standard
+#   then keep their downloads and share them between Tickets, with no setting of
+#   their own; on the Tickets' mount pnpm can also hard-link. A folder that the
+#   deployment set outside /tmp is kept. Caged sessions cannot write there and
+#   keep the defaults. Like .tmp, .shared ignores itself: a ticket root may lie
+#   inside a checkout.
 # - Walking from the matched root down to $PWD, the first directory whose real
 #   (non-symlink) .tmp can really be written wins. Symlinked .tmp entries are
 #   refused so a repository cannot redirect TMPDIR (or .gitignore creation)
@@ -222,11 +223,10 @@ if ! { [ -d "${TMPDIR:-}" ] && [ -w "${TMPDIR:-}" ]; }; then
         && __dsh_tmp_mkdir "$__dsh_tmp_root/.tmp" \
         && __dsh_tmp_use "$__dsh_tmp_root/.tmp/$__dsh_tmp_ticket"; then
         __dsh_tmp_ignore "$__dsh_tmp_root/.tmp"
-        if __dsh_tmp_mkdir "$__dsh_tmp_root/.cache"; then
-          __dsh_tmp_ignore "$__dsh_tmp_root/.cache"
-          export PNPM_HOME="${PNPM_HOME:-$__dsh_tmp_root/.cache/pnpm}"
-          export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$__dsh_tmp_root/.cache/pip}"
-          export YARN_CACHE_FOLDER="${YARN_CACHE_FOLDER:-$__dsh_tmp_root/.cache/yarn}"
+        if __dsh_tmp_mkdir "$__dsh_tmp_root/.shared" && __dsh_dir_writable "$__dsh_tmp_root/.shared"; then
+          __dsh_tmp_ignore "$__dsh_tmp_root/.shared"
+          case ${XDG_CACHE_HOME:-/tmp/} in /tmp/*) export XDG_CACHE_HOME="$__dsh_tmp_root/.shared/cache" ;; esac
+          case ${XDG_DATA_HOME:-/tmp/} in /tmp/*) export XDG_DATA_HOME="$__dsh_tmp_root/.shared/data" ;; esac
         fi
         if [ -n "$__dsh_tmp_rest" ] && __dsh_tmp_mkdir "$__dsh_tmp_root/$__dsh_tmp_ticket/.tmp"; then
           __dsh_tmp_ignore "$__dsh_tmp_root/$__dsh_tmp_ticket/.tmp"

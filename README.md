@@ -150,12 +150,10 @@ _Release binaries_, sha256-pinned per architecture:
 
 \* Shipped by upstream, listed for completeness.
 
-_Third-party npm CLIs_ (TypeScript, Vite, ESLint, Prettier, Playwright, …) are
-not preinstalled: use `npx <pkg>` (it works in sandboxed sessions: the npm
-cache moves into `$TMPDIR` when there is one, otherwise into `$HOME/.npm`) or
-install them in the project. Python Playwright and the MySQL client are not
-preinstalled either: install Python Playwright in a project venv, or run MySQL
-and other services through a [dind sidecar](docs/sysbox-docker.md). For browser
+_A project's own tools_ (compilers, linters, test runners, …) are not
+preinstalled: install them in the project with its package manager, or run Node
+ones with `npx <pkg>`; both work in sandboxed sessions. Run MySQL and other
+services through a [dind sidecar](docs/sysbox-docker.md). For browser
 automation, point Playwright at `chromium-docker` (desktop variants) or a
 [browser sidecar](docs/superagent.md#browsing-through-an-isolated-sidecar)
 (`superagent`): browser downloads are disabled, so `playwright install` is not

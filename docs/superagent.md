@@ -295,48 +295,36 @@ Tickets there may share one `.tmp` or get no `TMPDIR` at all.
 
 #### Project dependencies
 
-A new Ticket directory has only the files git tracks: no `node_modules`,
-`.venv` or other installed dependencies. The image's `AGENTS.md` tells the
-Executor to install them in the Ticket, as the repository's instructions or
-lockfile say. Tickets share the download caches: npm's is in the Harness home,
-and pnpm's store and the pip and Yarn caches are in `<ticket root>/.cache` for
-the ticket roots above. Deleting that folder while no Ticket is running is safe.
+A new Ticket directory has only the files git tracks, so none of the project's
+installed dependencies. The image's `AGENTS.md` tells the Executor to install
+them in the Ticket, as the repository's instructions or lockfile say.
 
-- pnpm hard-links packages from its store, so Tickets share the files inside
-  `node_modules` too: editing an installed package in one Ticket changes it in
-  the others. The Executor is told not to.
-- Sandboxed Sessions cannot write to that store and use one in `/tmp`. When such
-  a Session and an Executor use pnpm in the same Ticket, pnpm stops at a prompt
-  or refuses to add packages. `CI=true pnpm install` rebuilds `node_modules`.
-- Do not set `PNPM_HOME` on the container: sandboxed Sessions could not write to
-  it, and pnpm would fail there.
+Tickets share what package managers download. Wherever the `TMPDIR` above
+applies, the standard `XDG_CACHE_HOME` and `XDG_DATA_HOME` folders are in
+`<ticket root>/.shared` instead of the container's small `/tmp`, for any
+language whose tools follow them. Deleting `.shared` while no Ticket is running
+is safe. A location you set on the container, outside `/tmp`, is kept.
 
-If every Ticket needs the dependencies, the prepare command can install them.
-On an existing deployment, edit **Execution → Prepare command** in the panel:
-end the last `git` line with `&&` and add this one.
+If every Ticket needs the dependencies, the prepare command can install them:
+end its last line with `&&` and add this one.
 
 ```sh
-{ (cd "$DSH_SUPERAGENT_DIR" && bash -c "npm ci") || true; }
+{ (cd "$DSH_SUPERAGENT_DIR" && bash -c "<install command>") || true; }
 ```
 
-For a fresh volume, set the whole command in `.env.superagent` (it replaces the
-default one). Keep the single quotes around it: without them, Compose replaces
-the `$DSH_SUPERAGENT_*` variables with nothing and every Ticket fails.
-
-```sh
-DSH_SUPERAGENT_PREPARE_COMMAND='git -C /workspace/<repo> fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" &&
-git -C /workspace/<repo> worktree add -b "superagent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR" "refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" &&
-{ (cd "$DSH_SUPERAGENT_DIR" && bash -c "npm ci") || true; }'
-```
-
-- `bash -c` loads the same cache settings as the Executor's shell. With plain
-  `sh`, pnpm would use another store, and the Executor's next `pnpm install`
-  would stop at a prompt.
-- `|| true` keeps a failed install from failing the Ticket: the Executor can
-  install again.
+- `bash -c` loads the shared folders, which plain `sh` does not. `|| true` keeps
+  a failed install from failing the Ticket: the Executor can install again.
 - The whole command has 10 minutes, and the Ticket holds a worker slot meanwhile.
 - For a Ticket about a pull request, this runs the install scripts of that
   pull request's branch before the Executor has looked at it.
+- Edit it in the panel (**Execution → Prepare command**) or, for a fresh volume,
+  in the seed file (`executor.prepare`). `DSH_SUPERAGENT_PREPARE_COMMAND` in
+  `.env.superagent` needs single quotes around the whole command, or Compose
+  empties its `$DSH_SUPERAGENT_*` variables.
+
+pnpm only: when a sandboxed Session and an Executor install in the same Ticket,
+pnpm finds `node_modules` linked from another store and stops at a prompt.
+`CI=true pnpm install` rebuilds it.
 
 Like every declarative setting, this only seeds a fresh volume. To move an
 existing deployment, see
@@ -740,7 +728,8 @@ Run the commands from the stack's checkout, with its `COMPOSE_FILE` (see
    then `… git -C /workspace/<repo> worktree remove <path>` for each path under
    `/home/node/.dsh/state/superagent/work` (`--force` for one holding changes
    you no longer need; their `agent/*` branches stay). Their scratch files, if
-   any, are in `/home/node/.dsh/state/superagent/work/.tmp`: delete it too.
+   any, are in `/home/node/.dsh/state/superagent/work/.tmp`, and shared downloads
+   in `.shared` beside it: delete both too.
 6. Verify from a new Ticket's directory, or from any directory under the new
    root: `docker run --rm -v "$PWD:$PWD" -w "$PWD" alpine:3 ls` lists its
    files.
