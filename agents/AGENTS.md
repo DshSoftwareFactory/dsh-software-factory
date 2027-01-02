@@ -176,7 +176,7 @@ the uploaded URL, which works in private repos.
 
 `dshmarket` (community plugin market), `dsh-plugin-subscriptions` (use
 ChatGPT/Claude/Grok/Copilot subscriptions as model providers),
-`@xbzbing/dsh-git-panel` (Git panel), `dsh-plugin-chrome-controller`
+`dsh-plugin-chrome-controller`
 (control the user's chromium-based browser using `dsh_browser_*` tools, needs
 its companion Chrome extension installed first)
 and `@momojie-s/dsh-workspace-mcp` (loads MCP servers per project from

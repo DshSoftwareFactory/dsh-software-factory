@@ -46,7 +46,7 @@ below). On top of each base it adds only:
    `DSH_OIDC_*` is set: sign-in at `/auth/login` through an OIDC provider such
    as Pocket ID, with its own dsh authentication provider; dsh's own `/`
    sign-in keeps working),
-   `dshmarket`, `dsh-plugin-subscriptions`, `@xbzbing/dsh-git-panel`,
+   `dshmarket`, `dsh-plugin-subscriptions`,
    `dsh-plugin-chrome-controller` and `@momojie-s/dsh-workspace-mcp`
    (installed, disabled; the last two are not on npm, so they are pinned to a
    `github:` commit);
